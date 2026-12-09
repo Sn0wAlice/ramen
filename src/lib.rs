@@ -1,0 +1,466 @@
+//! HTML templating with security built into the template compiler.
+//!
+//! ```
+//! use ramen::{Ctx, html};
+//! let name = "<b>World</b>";
+//! let page = html! { <p class="greeting">"Hello, " {name}</p> };
+//! assert_eq!(page.render(&Ctx::default()), r#"<p class="greeting">Hello, &lt;b&gt;World&lt;/b&gt;</p>"#);
+//! ```
+//!
+//! Inline event handlers do not compile:
+//!
+//! ```compile_fail
+//! ramen::html! { <button onclick="steal()">"x"</button> };
+//! ```
+//!
+//! Nor a script body that would close its own element:
+//!
+//! ```compile_fail
+//! ramen::html! { <script>"let s = '</script><script>alert(1)';"</script> };
+//! ```
+//!
+//! Neither does a hand-written nonce:
+//!
+//! ```compile_fail
+//! ramen::html! { <script nonce="abc">"x"</script> };
+//! ```
+
+extern crate self as ramen;
+
+#[cfg(feature = "actix")]
+pub mod actix;
+#[doc(hidden)]
+pub mod md;
+#[path = "../macros/src/escape.rs"]
+mod shared;
+
+pub use shared::escape;
+
+/// The ready-made components. To change one, copy it into your project with
+/// `ramen add <name>` and edit your copy.
+#[cfg(feature = "ui")]
+#[path = "../registry/mod.rs"]
+pub mod ui;
+
+pub use ramen_macros::{html, html_file};
+
+/// Per-request values the templates need. Built by the middleware, or by hand in tests.
+#[derive(Clone, Default)]
+pub struct Ctx {
+    /// CSP nonce, written on every `<script>` and `<style>`.
+    pub nonce: String,
+    /// Render Markdown instead of HTML: the same templates, for AI agents.
+    pub markdown: bool,
+}
+
+/// A piece of HTML, rendered lazily so it can read the request [`Ctx`].
+// ponytail: one Box per html! call; make it generic over the closure if profiling ever shows it.
+pub struct Markup<'a>(Box<RenderFn<'a>>);
+type RenderFn<'a> = dyn FnOnce(&mut String, &Ctx) + 'a;
+
+impl<'a> Markup<'a> {
+    pub fn new(f: impl FnOnce(&mut String, &Ctx) + 'a) -> Self {
+        Self(Box::new(f))
+    }
+
+    pub fn render(self, ctx: &Ctx) -> String {
+        let mut buf = String::new();
+        (self.0)(&mut buf, ctx);
+        if ctx.markdown {
+            md::finish(&mut buf);
+        }
+        buf
+    }
+}
+
+impl Default for Markup<'_> {
+    fn default() -> Self {
+        Self::new(|_, _| {})
+    }
+}
+
+/// Escape hatch: HTML you vouch for, written without escaping.
+pub struct Raw<T>(pub T);
+
+/// Allowlist: relative URLs, or an http/https/mailto/tel scheme. Anything else
+/// (`javascript:`, `data:`, `vbscript:`, whitespace tricks) is refused.
+fn safe_url(s: &str) -> bool {
+    match s.trim_start_matches(|c: char| c <= ' ').split_once(':') {
+        Some((scheme, _)) if !scheme.contains(['/', '?', '#']) => {
+            ["http", "https", "mailto", "tel"]
+                .iter()
+                .any(|ok| scheme.eq_ignore_ascii_case(ok))
+        }
+        _ => true,
+    }
+}
+
+/// A value usable as `{value}` in element content.
+pub trait Render {
+    fn render_to(self, buf: &mut String, ctx: &Ctx);
+}
+
+/// A value usable as `attr={value}`. `bool` and `Option` toggle the attribute.
+pub trait AttrValue {
+    fn write_attr(self, name: &str, is_url: bool, buf: &mut String);
+}
+
+impl Render for Markup<'_> {
+    fn render_to(self, buf: &mut String, ctx: &Ctx) {
+        (self.0)(buf, ctx)
+    }
+}
+
+impl<T: AsRef<str>> Render for Raw<T> {
+    fn render_to(self, buf: &mut String, _: &Ctx) {
+        buf.push_str(self.0.as_ref())
+    }
+}
+
+impl<T: Render> Render for Option<T> {
+    fn render_to(self, buf: &mut String, ctx: &Ctx) {
+        if let Some(v) = self {
+            v.render_to(buf, ctx)
+        }
+    }
+}
+
+impl<T: Render> Render for Vec<T> {
+    fn render_to(self, buf: &mut String, ctx: &Ctx) {
+        for v in self {
+            v.render_to(buf, ctx)
+        }
+    }
+}
+
+impl AttrValue for bool {
+    fn write_attr(self, name: &str, _: bool, buf: &mut String) {
+        if self {
+            buf.push(' ');
+            buf.push_str(name);
+        }
+    }
+}
+
+impl<T: AttrValue> AttrValue for Option<T> {
+    fn write_attr(self, name: &str, is_url: bool, buf: &mut String) {
+        if let Some(v) = self {
+            v.write_attr(name, is_url, buf)
+        }
+    }
+}
+
+fn write_str_attr(value: &str, name: &str, is_url: bool, buf: &mut String) {
+    buf.push(' ');
+    buf.push_str(name);
+    buf.push_str("=\"");
+    escape(
+        if is_url && !safe_url(value) {
+            "#"
+        } else {
+            value
+        },
+        buf,
+    );
+    buf.push('"');
+}
+
+macro_rules! impl_text {
+    (str: $($s:ty),*; display: $($d:ty),*) => {
+        $(impl Render for $s {
+            fn render_to(self, buf: &mut String, ctx: &Ctx) { md::text(&self, buf, ctx) }
+        }
+        impl AttrValue for $s {
+            fn write_attr(self, name: &str, is_url: bool, buf: &mut String) {
+                write_str_attr(&self, name, is_url, buf)
+            }
+        })*
+        $(impl Render for $d {
+            fn render_to(self, buf: &mut String, ctx: &Ctx) { md::text(&self.to_string(), buf, ctx) }
+        }
+        impl AttrValue for $d {
+            fn write_attr(self, name: &str, is_url: bool, buf: &mut String) {
+                write_str_attr(&self.to_string(), name, is_url, buf)
+            }
+        })*
+    };
+}
+impl_text!(
+    str: &str, String, &String, std::borrow::Cow<'_, str>;
+    display: char, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64
+);
+
+impl Render for bool {
+    fn render_to(self, buf: &mut String, _: &Ctx) {
+        buf.push_str(if self { "true" } else { "false" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> Ctx {
+        Ctx {
+            nonce: "N0NCE".into(),
+            markdown: false,
+        }
+    }
+
+    #[test]
+    fn escape_handles_every_entity_and_multibyte_text() {
+        let mut out = String::new();
+        for (input, expected) in [
+            ("", ""),
+            ("plain", "plain"),
+            ("&<>\"'", "&amp;&lt;&gt;&quot;&#39;"),
+            ("é<ü>日本&🍜", "é&lt;ü&gt;日本&amp;🍜"),
+            ("<a", "&lt;a"),
+            ("a>", "a&gt;"),
+        ] {
+            out.clear();
+            escape(input, &mut out);
+            assert_eq!(out, expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn escapes_text_and_attributes() {
+        let evil = r#""><script>alert(1)</script>"#;
+        let out = html! { <p title={evil}>{evil}</p> }.render(&ctx());
+        assert!(!out.contains("<script>"), "{out}");
+        assert_eq!(
+            out.matches('"').count(),
+            2,
+            "attribute must stay closed: {out}"
+        );
+    }
+
+    #[test]
+    fn url_attributes_refuse_dangerous_schemes() {
+        for bad in [
+            "javascript:alert(1)",
+            " JaVaScRiPt:alert(1)",
+            "java\tscript:x",
+            "data:text/html,x",
+        ] {
+            let out = html! { <a href={bad}>"x"</a> }.render(&ctx());
+            assert_eq!(out, r##"<a href="#">x</a>"##, "{bad}");
+        }
+        for ok in [
+            "/a?b=1:2",
+            "https://example.com",
+            "mailto:a@b.c",
+            "#top",
+            "a/b:c",
+        ] {
+            let out = html! { <a href={ok}>"x"</a> }.render(&ctx());
+            assert!(out.contains(ok), "{ok} -> {out}");
+        }
+        // Not a URL attribute: left alone.
+        assert!(
+            html! { <p title={"javascript:x"}></p> }
+                .render(&ctx())
+                .contains("javascript:x")
+        );
+    }
+
+    #[test]
+    fn script_and_style_get_the_nonce() {
+        let out = html! {
+            <style>"p { color: red }"</style>
+            <script src="/app.js"></script>
+        }
+        .render(&ctx());
+        assert!(
+            out.contains(r#"<style nonce="N0NCE">p { color: red }</style>"#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"<script src="/app.js" nonce="N0NCE"></script>"#),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn bool_and_option_attributes_toggle() {
+        let out =
+            html! { <input disabled={true} checked={false} id={Some("a")} name={None::<&str>}> }
+                .render(&ctx());
+        assert_eq!(out, r#"<input disabled id="a">"#);
+    }
+
+    #[derive(Default)]
+    struct Button {
+        variant: String,
+        disabled: bool,
+        children: Markup<'static>,
+    }
+
+    impl Button {
+        fn render(self) -> Markup<'static> {
+            html! { <button class={format!("btn btn-{}", self.variant)} disabled={self.disabled}>{self.children}</button> }
+        }
+    }
+
+    #[test]
+    fn components_take_props_and_children() {
+        let label = "Save & quit";
+        let out = html! { <Button variant="ghost" disabled><b>{label}</b></Button> }.render(&ctx());
+        assert_eq!(
+            out,
+            r#"<button class="btn btn-ghost" disabled><b>Save &amp; quit</b></button>"#
+        );
+    }
+
+    #[test]
+    fn html_file_follows_the_same_rules() {
+        let name = "<b>Ada</b>";
+        let link = "javascript:alert(1)";
+        let out = html_file!("tests/fixtures/sample.html").render(&ctx());
+
+        // Text is taken as written: apostrophes, entities, a lone `<`.
+        assert!(
+            out.contains("<h1>Don't panic, &lt;b&gt;Ada&lt;/b&gt; &amp; co: 1 < 2</h1>"),
+            "{out}"
+        );
+        assert!(!out.contains("a comment"), "{out}");
+        assert!(
+            out.contains(r##"<a class="link 'q'" href="#" title="a &quot;b&quot;">site</a>"##),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"<style nonce="N0NCE">"#) && out.contains("p { color: red }"),
+            "{out}"
+        );
+        assert!(out.contains(r#"<script nonce="N0NCE">"#), "{out}");
+        assert!(
+            out.contains(r"if (1 < 2) { console.log('it\'s fine'); }"),
+            "{out}"
+        );
+        assert!(
+            out.starts_with("<!DOCTYPE html>")
+                && out
+                    .contains("<button class=\"btn btn-ghost\">\n      <b>Save</b>\n    </button>"),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"<button class="btn btn-" disabled></button>"#),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn lists_and_raw() {
+        let items = ["a", "<b>"];
+        let lis: Vec<_> = items.iter().map(|i| html! { <li>{*i}</li> }).collect();
+        let out = html! { <ul>{lis}</ul>{Raw("<hr>")} }.render(&ctx());
+        assert_eq!(out, "<ul><li>a</li><li>&lt;b&gt;</li></ul><hr>");
+    }
+
+    fn md(markup: Markup) -> String {
+        markup.render(&Ctx {
+            nonce: String::new(),
+            markdown: true,
+        })
+    }
+
+    #[test]
+    fn markdown_structure() {
+        let items = vec!["one", "two"];
+        let page = html! {
+            <!DOCTYPE html>
+            <html><head><title>"skipped"</title></head><body>
+            <h1>"Title"</h1>
+            <p>"Some " <strong>"bold"</strong> " and " <em>"soft"</em> " text," <br/> "next line."</p>
+            <ul>{items.into_iter().map(|i| html! { <li>{i}</li> }).collect::<Vec<_>>()}</ul>
+            <ol><li>"first" <ul><li>"nested"</li></ul></li><li>"second"</li></ol>
+            <blockquote><p>"quoted"</p></blockquote>
+            <p><a href="/docs">"the docs"</a> " " <img src="/cat.png" alt="a cat"/> " " <code>"a`b"</code></p>
+            <pre><code>"fn main() {\n    1 * 2;\n}"</code></pre>
+            <table><tr><th>"k"</th><th>"v"</th></tr><tr><td>"a|b"</td><td>{1}</td></tr></table>
+            <hr/>
+            <form><label>"Name"</label><input name="n"/><button>"Send"</button></form>
+            <script>"alert(1)"</script>
+            </body></html>
+        };
+        let expected = "# Title\n\n\
+            Some **bold** and *soft* text,\\\nnext line.\n\n\
+            - one\n- two\n\n\
+            1. first\n\n   - nested\n2. second\n\n\
+            > quoted\n\n\
+            [the docs](/docs) ![a cat](/cat.png) ``a`b``\n\n\
+            ```\nfn main() {\n    1 * 2;\n}\n```\n\n\
+            | k | v |\n| --- | --- |\n| a\\|b | 1 |\n\n\
+            ---\n\n\
+            Action: **Send** `GET (current URL)`\n\nName\n\n- n (text)\n";
+        assert_eq!(md(page), expected);
+    }
+
+    #[test]
+    fn markdown_forms_read_as_actions() {
+        let (id, admin, url) = (42, false, "javascript:alert(1)");
+        let out = md(html! {
+            <button>"Open menu"</button>
+            <form method="post" action="/users/delete" data-agent-confirm="This deletes the account.">
+                <input type="hidden" name="id" value={id}/>
+                <label>"Reason"</label>
+                <input name="reason" required/>
+                <input type="password" name="password" value="hunter2" required={true}/>
+                <input type="checkbox" name="admin" required={admin}/>
+                <select name="plan"><option value="free">"Free"</option><option>"Pro"</option></select>
+                <textarea name="note">"draft"</textarea>
+                <input type="submit" value="ignored"/>
+                <button type="button">"Cancel"</button>
+                <button>"Delete"</button>
+            </form>
+            <form action={url}><input name="q"/></form>
+            <form method="dialog"><button>"Close"</button></form>
+        });
+        let expected = "Action: **Delete** `POST /users/delete`\n\n\
+            Ask a person before submitting: This deletes the account.\n\n\
+            - id (hidden, value \"42\")\n\n\
+            Reason\n\n\
+            - reason (text, required)\n\
+            - password (password, required)\n\
+            - admin (checkbox)\n\
+            - plan (one of: free, Pro)\n\
+            - note (text, multiple lines)\n\n\
+            Action: **Submit** `GET #`\n\n\
+            - q (text)\n";
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn markdown_values_cannot_inject_markup() {
+        let (evil, url) = ("# h [x](http://evil) <b> *a*", "javascript:alert(1)");
+        let out = md(html! { <p>{evil}</p><p><a href={url}>{"t](http://evil)"}</a></p> });
+        assert_eq!(
+            out,
+            "\\# h \\[x\\](http://evil) \\<b\\> \\*a\\*\n\n[t\\](http://evil)](#)\n"
+        );
+        // List markers only matter at the start of a line; control characters never pass.
+        assert_eq!(
+            md(html! { <p>{"- a - b\n1. c\u{0}\u{1}"}</p> }),
+            "\\- a - b\n1\\. c\n"
+        );
+        // A URL cannot close the link early.
+        assert_eq!(
+            md(html! { <a href={"/a b)c"}>"x"</a> }),
+            "[x](/a%20b%29c)\n"
+        );
+    }
+
+    #[test]
+    fn markdown_from_files_and_components() {
+        let (name, link) = ("<b>Ada</b>", "javascript:alert(1)");
+        let out = md(html_file!("tests/fixtures/sample.html"));
+        // Entities are decoded, values escaped for Markdown, the URL filter still applies,
+        // and nothing from <head>, <style> or <script> is left.
+        assert!(
+            out.starts_with("# Don't panic, \\<b\\>Ada\\</b\\> & co: 1 \\< 2\n\n[site](#)"),
+            "{out}"
+        );
+        assert!(!out.contains("color") && !out.contains("console"), "{out}");
+    }
+}

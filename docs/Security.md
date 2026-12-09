@@ -1,0 +1,196 @@
+# Security
+
+ramen's position: the safe output should be what you get by writing the
+obvious template. Protections are applied by the template compiler and one
+middleware, not by functions you have to remember to call.
+
+## Overview
+
+| Protection | Stops | Where | When |
+| --- | --- | --- | --- |
+| [Escaping](#escaping) | HTML injection (XSS) through values | `html!` | Always |
+| [URL allowlist](#url-allowlist) | `javascript:` and `data:` links | `html!` | Always |
+| [CSP nonce](#csp-nonce) | Injected or third-party scripts running | `html!` + middleware | With the middleware |
+| [Compile-time refusals](#compile-time-refusals) | Markup that defeats the CSP | `html!` | Always |
+| [Cross-origin request check](#cross-origin-requests-csrf) | CSRF | middleware | With the middleware |
+| [Response headers](#response-headers) | Sniffing, clickjacking, downgrade | middleware | With the middleware |
+
+"With the middleware" means after
+`.wrap(from_fn(ramen::actix::security))`. See [Actix integration](Actix).
+
+## Escaping
+
+Every `{value}` is escaped for HTML before it is written, in element content
+and in attributes. The characters `&`, `<`, `>`, `"` and `'` become entities.
+
+```rust
+let name = "<script>alert(1)</script>";
+html! { <p title={name}>{name}</p> }
+// <p title="&lt;script&gt;...">&lt;script&gt;alert(1)&lt;/script&gt;</p>
+```
+
+There is no flag to turn it off for a template. The only way to write
+unescaped HTML is the explicit `Raw(...)` wrapper, which is easy to search for
+in a code review.
+
+Attribute values are always written inside double quotes, so a value cannot
+close the attribute and start a new one.
+
+## URL allowlist
+
+Escaping is not enough for links: `javascript:alert(1)` contains nothing to
+escape, yet runs code when clicked. So dynamic values in URL attributes pass an
+allowlist.
+
+| | |
+| --- | --- |
+| Attributes | `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, `ping` |
+| Allowed | Relative URLs (`/path`, `?q=1`, `#top`, `page.html`), and the schemes `http`, `https`, `mailto`, `tel` |
+| Refused | Everything else: `javascript:`, `data:`, `vbscript:`, `file:`, ... |
+
+A refused URL is replaced by `#`. The check is an allowlist, so obfuscations
+such as mixed case, leading spaces or a tab inside the scheme are refused too:
+they are not one of the four known schemes.
+
+```rust
+let link = "javascript:alert(document.cookie)";
+html! { <a href={link}>"site"</a> }      // <a href="#">site</a>
+```
+
+Literal URLs you type in the template (`href="..."`) are trusted and not
+checked.
+
+## CSP nonce
+
+A Content Security Policy tells the browser which scripts may run. ramen uses a
+nonce: a random value created for each request.
+
+1. The middleware generates 128 random bits from the operating system.
+2. The macro writes `nonce="..."` on every `<script>` and `<style>` in your
+   templates.
+3. The middleware sends the header
+   `Content-Security-Policy: script-src 'self' 'nonce-...'` with the same value.
+
+The browser runs a script only if it carries that nonce or is loaded from your
+own origin. A `<script>` that an attacker manages to inject has no nonce and
+cannot guess one, so it does not run. This is a second line of defence behind
+escaping.
+
+You never write or read the nonce. It lives in the request's
+[`Ctx`](Architecture).
+
+## Compile-time refusals
+
+Some markup would work against the policy. The macro rejects it with a compile
+error:
+
+| Markup | Reason |
+| --- | --- |
+| `onclick="..."`, `onerror=...`, any `on*` attribute | Inline handlers are blocked by the CSP, and are the classic injection target. Use `addEventListener` in a script. |
+| A `nonce` attribute written by hand | A fixed nonce is a guessable nonce. |
+| A `<script>` or `<style>` body containing its own closing tag | It would end the element early and let the rest be parsed as HTML. |
+
+`<script>` and `<style>` bodies are static strings. They cannot contain
+`{values}`: mixing data into code is how script injection happens. Pass data
+through a `data-` attribute instead (see [Templates](Templates#scripts-and-styles)).
+
+## Cross-origin requests (CSRF)
+
+A CSRF attack makes a visitor's browser send a request to your site from
+another site, using the visitor's cookies.
+
+ramen does not use tokens. Browsers already state where a request comes from,
+and the middleware reads that:
+
+| Request | Decision |
+| --- | --- |
+| `GET`, `HEAD`, `OPTIONS`, `TRACE` | Allowed. These must not change state. |
+| `Sec-Fetch-Site: same-origin` or `none` | Allowed. |
+| `Sec-Fetch-Site: same-site` or `cross-site` | Refused with `403`. |
+| No `Sec-Fetch-Site`, `Origin` equal to the request host | Allowed. |
+| No `Sec-Fetch-Site`, `Origin` different from the request host | Refused with `403`. |
+| Neither header | Allowed: not a browser (curl, an API client), so no cookies to abuse. |
+
+Consequences worth knowing:
+
+- Forms need nothing: no hidden field, no extractor.
+- A state change behind a `GET` route is not protected. Use `POST`.
+- A legitimate cross-origin `POST` (a webhook from another service sent by a
+  browser, a separate front-end origin) is refused. Set `csrf: false` and
+  handle those routes yourself.
+- Behind a reverse proxy, the host is taken from actix's connection info, which
+  honours forwarding headers. Make sure your proxy sets them.
+
+## Response headers
+
+Set on every response by the middleware:
+
+| Header | Default value | Effect |
+| --- | --- | --- |
+| `Content-Security-Policy` | see below | Restricts what the page may load and run. |
+| `X-Content-Type-Options` | `nosniff` | The browser does not guess content types. |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | Other sites see your origin, not the full URL. |
+| `Cross-Origin-Opener-Policy` | `same-origin` | Pages you open or that open you cannot script your window. |
+| `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` | HTTPS only for two years. Ignored by browsers over plain HTTP, so harmless in development. |
+
+The default policy:
+
+```
+default-src 'self';
+script-src 'self' 'nonce-{nonce}';
+style-src 'self' 'nonce-{nonce}';
+object-src 'none';
+base-uri 'self';
+form-action 'self';
+frame-ancestors 'none'
+```
+
+| Directive | Meaning |
+| --- | --- |
+| `default-src 'self'` | Images, fonts, fetches: your origin only. |
+| `script-src`, `style-src` | Your origin, plus inline tags carrying the nonce. |
+| `object-src 'none'` | No plugins. |
+| `base-uri 'self'` | An injected `<base>` cannot redirect your relative URLs. |
+| `form-action 'self'` | Forms post only to your origin. |
+| `frame-ancestors 'none'` | Nobody can put your pages in a frame (clickjacking). |
+
+## Configuration
+
+Everything above is one struct, with the strict values as `Default`:
+
+```rust
+use actix_web::web::Data;
+use ramen::actix::Security;
+
+let mut security = Security::default();
+security.csp = security.csp.replace("default-src 'self'", "default-src 'self'; img-src 'self' https://images.example.com");
+
+App::new()
+    .app_data(Data::new(security))
+    .wrap(from_fn(ramen::actix::security))
+```
+
+| Field | Type | Role |
+| --- | --- | --- |
+| `csp` | `String` | The policy. `{nonce}` is replaced per request. |
+| `csrf` | `bool` | The cross-origin request check. |
+| `markdown` | `bool` | Serve the [Markdown rendering](Markdown) to clients that ask for `text/markdown`. On by default. |
+| `headers` | `Vec<(HeaderName, HeaderValue)>` | The other headers. Add, change or remove entries. |
+
+## What ramen does not do
+
+Being clear about limits is part of a security feature.
+
+- **It does not sanitise HTML.** `Raw(user_html)` writes what you give it. To
+  accept rich text from users, sanitise it first with a dedicated library.
+- **Inline `style="..."` attributes are blocked by the default CSP.** Use
+  classes, or relax `style-src` knowingly.
+- **`data:` URLs are refused in dynamic attributes**, including harmless
+  images. There is no per-attribute exception yet.
+- **CSS and JavaScript contexts have no escaping**, which is why values are not
+  allowed there at all.
+- **Authentication, sessions, rate limiting and input validation** are outside
+  the scope of a template library.
+- **Error responses produced by the CSRF refusal** do not carry the security
+  headers.
+- The library is a young draft and **has not been audited**.

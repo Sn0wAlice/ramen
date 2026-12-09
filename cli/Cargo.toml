@@ -1,0 +1,11 @@
+[package]
+name = "ramen-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde_json = "1"
+
+[[bin]]
+name = "ramen"
+path = "src/main.rs"

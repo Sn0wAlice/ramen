@@ -1,0 +1,27 @@
+[workspace]
+members = ["macros", "cli"]
+
+[package]
+name = "ramen"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["actix", "ui"]
+# The ready-made components, as `ramen::ui`.
+ui = []
+actix = ["dep:actix-web", "dep:getrandom"]
+
+[dependencies]
+ramen-macros = { path = "macros" }
+actix-web = { version = "4.22", optional = true, default-features = false, features = ["macros"] }
+getrandom = { version = "0.4", optional = true }
+
+[dev-dependencies]
+actix-web = "4.22"
+serde = { version = "1", features = ["derive"] }
+
+[[example]]
+name = "demo"
+path = "examples/demo/main.rs"
+required-features = ["actix"]

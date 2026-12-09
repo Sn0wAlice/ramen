@@ -1,0 +1,84 @@
+{
+  "name": "ramen",
+  "description": "Server-side HTML components for ramen templates.",
+  "stylesheet": "ramen.css",
+  "items": [
+    {
+      "name": "alert",
+      "struct": "Alert",
+      "title": "Alert",
+      "category": "feedback",
+      "description": "A callout that tells the user something happened: a form was not saved, an action succeeded, a warning applies. Rendered with role=\"alert\" so screen readers announce it.",
+      "files": [
+        "alert.rs"
+      ],
+      "docs": "Component-Alert"
+    },
+    {
+      "name": "badge",
+      "struct": "Badge",
+      "title": "Badge",
+      "category": "display",
+      "description": "A small pill-shaped label for a status, a count or a tag, shown inline next to other content.",
+      "files": [
+        "badge.rs"
+      ],
+      "docs": "Component-Badge"
+    },
+    {
+      "name": "button",
+      "struct": "Button",
+      "title": "Button",
+      "category": "forms",
+      "description": "A clickable button with five visual variants. Submits a form, or is wired to behaviour by a script.",
+      "files": [
+        "button.rs"
+      ],
+      "docs": "Component-Button"
+    },
+    {
+      "name": "card",
+      "struct": "Card",
+      "title": "Card",
+      "category": "layout",
+      "description": "A bordered container with a title, an optional description, a body and an optional footer. The usual way to group related content on a page.",
+      "files": [
+        "card.rs"
+      ],
+      "docs": "Component-Card"
+    },
+    {
+      "name": "dialog",
+      "struct": "Dialog",
+      "title": "Dialog",
+      "category": "overlay",
+      "description": "A modal dialog that needs no JavaScript. Renders its own trigger button, then a native <dialog> that opens on click and closes with its Close button or Escape.",
+      "files": [
+        "dialog.rs"
+      ],
+      "docs": "Component-Dialog"
+    },
+    {
+      "name": "field",
+      "struct": "Field",
+      "title": "Field",
+      "category": "forms",
+      "description": "One row of a form: a label, the control you put inside it, and an optional hint or error message under it.",
+      "files": [
+        "field.rs"
+      ],
+      "docs": "Component-Field"
+    },
+    {
+      "name": "input",
+      "struct": "Input",
+      "title": "Input",
+      "category": "forms",
+      "description": "A single-line text input, for text, email, URL, password and the other HTML input types.",
+      "files": [
+        "input.rs"
+      ],
+      "docs": "Component-Input"
+    }
+  ]
+}
