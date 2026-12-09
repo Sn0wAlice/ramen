@@ -31,7 +31,6 @@ extern crate self as ramen;
 pub mod actix;
 #[doc(hidden)]
 pub mod md;
-#[path = "../macros/src/escape.rs"]
 mod shared;
 
 pub use shared::escape;
@@ -462,5 +461,13 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("color") && !out.contains("console"), "{out}");
+    }
+
+    #[test]
+    fn escaping_code_is_the_same_in_both_crates() {
+        assert_eq!(
+            include_str!("shared.rs"),
+            include_str!("../macros/src/escape.rs")
+        );
     }
 }

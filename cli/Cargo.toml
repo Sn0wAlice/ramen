@@ -1,7 +1,12 @@
 [package]
 name = "ramen-cli"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# ponytail: it embeds ../registry and ../docs, which a published crate cannot
+# reach. Install it from the repository until those files are exposed by `ramen`.
+publish = false
 
 [dependencies]
 serde_json = "1"

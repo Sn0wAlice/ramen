@@ -1,0 +1,56 @@
+# Publishes ramen-macros and ramen to crates.io when a version tag is pushed.
+#
+# No API token is stored: crates.io trusts this workflow (Trusted Publishing).
+# Each crate must list it under Settings -> Trusted Publishing on crates.io:
+#   repository owner Sn0wAlice, repository ramen, workflow release.yml
+#
+# To release: set the version in Cargo.toml ([workspace.package] and the
+# ramen-macros dependency), commit, then push a tag `v<version>`.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the proof of identity crates.io exchanges for a token
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+
+      - name: Tag matches the version in Cargo.toml
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "ramen") | .version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: cargo clippy --all --all-targets -- -D warnings
+      - run: cargo test --all
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          # ramen-macros first: ramen depends on it. A crate already published at
+          # this version is skipped, so a failed run can be started again.
+          for crate in ramen-macros ramen; do
+            if curl -sf -A "ramen-release-workflow" "https://crates.io/api/v1/crates/$crate/$VERSION" > /dev/null; then
+              echo "$crate $VERSION is already on crates.io, skipping"
+            else
+              cargo publish -p "$crate"
+            fi
+          done

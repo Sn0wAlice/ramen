@@ -1,7 +1,10 @@
 [package]
 name = "ramen-macros"
-version = "0.1.0"
-edition = "2024"
+description = "The html! and html_file! macros of the ramen templating library. Use the ramen crate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lib]
 proc-macro = true

@@ -1,10 +1,24 @@
 [workspace]
 members = ["macros", "cli"]
 
-[package]
-name = "ramen"
+# Shared by every crate: they are released together, under one version.
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/Sn0wAlice/ramen"
+
+[package]
+name = "ramen"
+description = "HTML templating for actix-web: compile-time checked templates, components, security by default, and pages AI agents can read and use."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["html", "template", "actix", "components", "security"]
+categories = ["template-engine", "web-programming"]
+exclude = ["/.github", "/docs"]
 
 [features]
 default = ["actix", "ui"]
@@ -13,7 +27,8 @@ ui = []
 actix = ["dep:actix-web", "dep:getrandom"]
 
 [dependencies]
-ramen-macros = { path = "macros" }
+# Exact version: the macro and the runtime only work as a pair.
+ramen-macros = { path = "macros", version = "=0.1.0" }
 actix-web = { version = "4.22", optional = true, default-features = false, features = ["macros"] }
 getrandom = { version = "0.4", optional = true }
 

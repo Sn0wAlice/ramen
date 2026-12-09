@@ -1,8 +1,9 @@
 //! Pure text functions shared by the macro (static text, at compile time) and the
-//! runtime (values, at render time). `ramen` includes this same file, so the two
-//! can never disagree.
-// ponytail: `ramen` reaches into this crate's folder by path. Publishing the two
-// crates separately needs this moved to a small shared crate.
+//! runtime (values, at render time).
+//!
+//! This file exists twice, as `macros/src/escape.rs` and `src/shared.rs`: a
+//! proc-macro crate cannot export functions, and a published crate cannot read
+//! files outside its own folder. A test in `ramen` fails if the copies differ.
 #![allow(dead_code)]
 
 pub fn escape(s: &str, buf: &mut String) {
