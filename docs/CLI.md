@@ -7,13 +7,37 @@ components: they are all in `ramen::ui` already. See
 
 ## Install
 
-From a checkout of the repository:
+Each [release](https://github.com/Sn0wAlice/ramen/releases) carries ready-made
+binaries, from the release after 0.1.0 on: Linux (x86_64, arm64, static), macOS
+(Apple silicon, Intel) and Windows (x86_64). On Linux or macOS:
+
+```bash
+tar -xzf ramen-v0.2.0-aarch64-apple-darwin.tar.gz
+sudo mv ramen /usr/local/bin/
+```
+
+Or from a checkout of the repository, with Rust installed:
 
 ```bash
 cargo install --path cli
 ```
 
-This installs a binary named `ramen`. It is not published on crates.io yet.
+Either way you get a binary named `ramen`. It is not published on crates.io yet.
+
+### Check a downloaded binary
+
+Every binary is built by the release workflow of this repository, which signs a
+record of how it was built (a [build provenance
+attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)).
+Check it before running the binary:
+
+```bash
+gh attestation verify ramen-v0.2.0-aarch64-apple-darwin.tar.gz --repo Sn0wAlice/ramen
+```
+
+It fails if the file was changed after the build, or was built anywhere else
+than this repository's workflow. `SHA256SUMS` in the release lists the
+checksums, for tools that check those instead.
 
 ## `ramen list`
 

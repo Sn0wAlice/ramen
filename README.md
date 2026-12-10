@@ -152,7 +152,7 @@ use ramen::ui::{Button, Card};
 ```
 
 ```bash
-cargo install --path cli        # once, from a checkout of ramen
+cargo install --path cli        # once, from a checkout (or a release binary: docs/CLI.md)
 ramen add button                # button.rs is now yours to edit
 ```
 

@@ -1,4 +1,7 @@
-# Publishes ramen-macros and ramen to crates.io when a version tag is pushed.
+# Publishes ramen-macros and ramen to crates.io when a version tag is pushed,
+# builds the `ramen` CLI for Linux, macOS and Windows, attests where each binary
+# was built (`gh attestation verify <file> --repo Sn0wAlice/ramen`) and attaches
+# them to a GitHub Release.
 #
 # No API token is stored: crates.io trusts this workflow (Trusted Publishing).
 # Each crate must list it under Settings -> Trusted Publishing on crates.io:
@@ -54,3 +57,76 @@ jobs:
               cargo publish -p "$crate"
             fi
           done
+
+  binaries:
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write # signs the attestation (Sigstore), no key to store
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # musl: static binaries that run on any Linux distribution.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust
+        shell: bash
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked -p ramen-cli --target ${{ matrix.target }}
+
+      # A tarball keeps the executable bit; Windows gets the .exe as is.
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          name="ramen-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p dist
+          if [ "${{ runner.os }}" = Windows ]; then
+            cp "target/${{ matrix.target }}/release/ramen.exe" "dist/$name.exe"
+          else
+            tar -czf "dist/$name.tar.gz" -C "target/${{ matrix.target }}/release" ramen
+          fi
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    # Only once the crates are out and every binary is built and attested.
+    needs: [publish, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --generate-notes -- *
