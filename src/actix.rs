@@ -12,8 +12,8 @@ use actix_web::{
     Error, HttpMessage, HttpRequest, HttpResponse, Responder,
     body::MessageBody,
     dev::{ServiceRequest, ServiceResponse},
-    error::{ErrorForbidden, ErrorInternalServerError},
-    http::header::{self, HeaderName, HeaderValue},
+    error::{ErrorForbidden, ErrorInternalServerError, InternalError},
+    http::header::{self, HeaderMap, HeaderName, HeaderValue},
     middleware::Next,
     web::Data,
 };
@@ -82,31 +82,45 @@ fn is_cross_origin(req: &ServiceRequest) -> bool {
 /// Middleware: use with `actix_web::middleware::from_fn`.
 pub async fn security(
     req: ServiceRequest,
-    next: Next<impl MessageBody>,
+    next: Next<impl MessageBody + 'static>,
 ) -> Result<ServiceResponse<impl MessageBody>, Error> {
     let data = req.app_data::<Data<Security>>().cloned();
     let cfg = data.as_ref().map_or(&*DEFAULT, |d| d.get_ref());
 
-    if cfg.csrf && is_cross_origin(&req) {
-        return Err(ErrorForbidden("cross-origin request refused"));
-    }
-
+    // ponytail: if the OS random source fails, this 500 leaves without the headers.
+    // Nothing sensible to protect then; handle it if it is ever seen.
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(ErrorInternalServerError)?;
     let nonce = format!("{:032x}", u128::from_ne_bytes(bytes));
-    req.extensions_mut().insert(Ctx {
-        nonce: nonce.clone(),
-        markdown: false,
-    });
-
-    let mut res = next.call(req).await?;
     let csp = HeaderValue::from_str(&cfg.csp.replace("{nonce}", &nonce))
         .map_err(ErrorInternalServerError)?;
-    let headers = res.headers_mut();
-    headers.insert(header::CONTENT_SECURITY_POLICY, csp);
-    for (name, value) in &cfg.headers {
-        headers.insert(name.clone(), value.clone());
-    }
+    let secure = |headers: &mut HeaderMap| {
+        headers.insert(header::CONTENT_SECURITY_POLICY, csp.clone());
+        for (name, value) in &cfg.headers {
+            headers.insert(name.clone(), value.clone());
+        }
+    };
+
+    // Error pages get the headers too: ours is built as a response, and an error
+    // from further in carries a response that already has them.
+    let mut res = if cfg.csrf && is_cross_origin(&req) {
+        req.error_response(ErrorForbidden("cross-origin request refused"))
+            .map_into_right_body()
+    } else {
+        req.extensions_mut().insert(Ctx {
+            nonce,
+            markdown: false,
+        });
+        match next.call(req).await {
+            Ok(res) => res.map_into_left_body(),
+            Err(err) => {
+                let mut page = err.error_response();
+                secure(page.headers_mut());
+                return Err(InternalError::from_response(err, page).into());
+            }
+        }
+    };
+    secure(res.headers_mut());
     Ok(res)
 }
 
@@ -200,15 +214,47 @@ mod tests {
             if let Some(site) = site {
                 req = req.insert_header(("sec-fetch-site", site));
             }
-            test::try_call_service(&app, req.to_request())
+            test::call_service(&app, req.to_request())
         };
-        assert_eq!(
-            post(Some("same-origin")).await.unwrap().status(),
-            StatusCode::OK
-        );
-        assert_eq!(post(None).await.unwrap().status(), StatusCode::OK); // curl, API client
-        let refused = post(Some("cross-site")).await.err().unwrap();
-        assert_eq!(refused.error_response().status(), StatusCode::FORBIDDEN);
+        assert_eq!(post(Some("same-origin")).await.status(), StatusCode::OK);
+        assert_eq!(post(None).await.status(), StatusCode::OK); // curl, API client
+        let refused = post(Some("cross-site")).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert_secured(refused.headers());
+    }
+
+    /// The headers every response must carry, error pages included.
+    fn assert_secured(headers: &HeaderMap) {
+        let csp = headers.get(header::CONTENT_SECURITY_POLICY);
+        let csp = csp.and_then(|v| v.to_str().ok()).unwrap_or_default();
+        assert!(csp.contains("frame-ancestors 'none'"), "{csp:?}");
+        assert!(csp.contains("'nonce-"), "{csp:?}");
+        assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
+    }
+
+    #[actix_web::test]
+    async fn errors_from_inner_middleware_get_the_headers() {
+        // Wrapped first, so it runs inside `security` and fails before the handler.
+        let app = test::init_service(
+            App::new()
+                .wrap(from_fn(
+                    |_: ServiceRequest, _: Next<actix_web::body::BoxBody>| async {
+                        Err::<ServiceResponse, _>(actix_web::error::ErrorBadRequest("nope"))
+                    },
+                ))
+                .wrap(from_fn(security))
+                .route("/", web::get().to(page)),
+        )
+        .await;
+        let req = test::TestRequest::get().uri("/").to_request();
+        // The error reaches actix as an error; the page it sends is this one.
+        let page = test::try_call_service(&app, req)
+            .await
+            .err()
+            .unwrap()
+            .error_response();
+        assert_eq!(page.status(), StatusCode::BAD_REQUEST);
+        assert_secured(page.headers());
     }
 
     async fn article() -> Markup<'static> {

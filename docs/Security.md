@@ -130,7 +130,8 @@ Consequences worth knowing:
 
 ## Response headers
 
-Set on every response by the middleware:
+Set on every response by the middleware, error pages included (the `403` of the
+cross-origin check, and errors from middleware wrapped inside it):
 
 | Header | Default value | Effect |
 | --- | --- | --- |
@@ -198,6 +199,4 @@ Being clear about limits is part of a security feature.
   allowed there at all.
 - **Authentication, sessions, rate limiting and input validation** are outside
   the scope of a template library.
-- **Error responses produced by the CSRF refusal** do not carry the security
-  headers.
 - The library is a young draft and **has not been audited**.
