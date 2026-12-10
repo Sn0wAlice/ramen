@@ -1,0 +1,77 @@
+name: CI
+
+# Every push to main and every pull request. The compile_fail doctests and the
+# property tests are security tests, and tests/alloc.rs holds the allocation
+# budgets: a failure here is a regression, not noise.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    name: fmt, clippy, tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all --all-targets -- -D warnings
+      # Unit, integration, property and allocation-budget tests, and the doctests.
+      - run: cargo test --all
+      - name: Docs build without warnings
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p ramen -p ramen-macros
+
+  features:
+    name: feature combinations
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo check -p ramen --no-default-features
+      - run: cargo check -p ramen --no-default-features --features ui
+      - run: cargo check -p ramen --no-default-features --features actix
+
+  msrv:
+    name: MSRV (Rust 1.89)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      # Must match rust-version in Cargo.toml: 1.89 is what actix-web requires.
+      - name: Install Rust 1.89
+        run: rustup toolchain install 1.89 --profile minimal && rustup default 1.89
+      - run: cargo test --all
+
+  deny:
+    name: dependencies (cargo-deny)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      # Advisories (RustSec), licences, banned and duplicate crates, sources: deny.toml.
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check

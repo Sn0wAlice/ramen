@@ -196,6 +196,9 @@ Version 0.1: tested, not published, **not audited yet**. The
 streaming rendering, Trusted Types, a remote component registry, an axum
 layer.
 
+Found a way around one of the protections? Please report it privately, as
+[SECURITY.md](SECURITY.md) explains.
+
 ## Documentation
 
 | Start | Concepts | Agents | Security |

@@ -1,0 +1,38 @@
+# cargo-deny: what may enter the dependency tree. Run with `cargo deny check`;
+# CI runs it on every push and pull request.
+
+[graph]
+all-features = true
+
+[advisories]
+# Known vulnerabilities and unmaintained crates (RustSec) fail the check, and so
+# does a dependency version its author yanked.
+yanked = "deny"
+
+[licenses]
+# Permissive licences only. A new dependency under anything else fails the check
+# until someone decides it is fine and adds it here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    "0BSD",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+# `*` versions are refused; the workspace's own path dependencies are fine.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# crates.io only: no other registry, no git dependency.
+unknown-registry = "deny"
+unknown-git = "deny"

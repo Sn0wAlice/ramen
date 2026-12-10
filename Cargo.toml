@@ -5,6 +5,8 @@ members = ["macros", "cli"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# Oldest Rust that builds ramen: what actix-web requires. CI checks it (ci.yml, msrv).
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/Sn0wAlice/ramen"
 
@@ -13,6 +15,7 @@ name = "ramen"
 description = "HTML templating for actix-web: compile-time checked templates, components, security by default, and pages AI agents can read and use."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -33,7 +36,9 @@ actix-web = { version = "4.22", optional = true, default-features = false, featu
 getrandom = { version = "0.4", optional = true }
 
 [dev-dependencies]
-actix-web = "4.22"
+# Only what the tests, the demo and the benchmark use. actix's default features
+# (cookies, HTTP/2, compression) bring crates with open RustSec advisories.
+actix-web = { version = "4.22", default-features = false, features = ["macros"] }
 serde = { version = "1", features = ["derive"] }
 
 [[example]]

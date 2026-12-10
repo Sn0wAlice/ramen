@@ -2,6 +2,7 @@
 name = "ramen-cli"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 # ponytail: it embeds ../registry and ../docs, which a published crate cannot
