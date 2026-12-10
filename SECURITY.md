@@ -21,12 +21,13 @@ published with credit to you, unless you prefer otherwise.
 
 ## Supported versions
 
-ramen is at 0.1 and has not been audited yet. Fixes go into the latest release
+ramen is at 0.2 and has not been audited yet. Fixes go into the latest release
 only.
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes |
+| 0.2.x | Yes |
+| 0.1.x | No |
 
 ## In scope
 

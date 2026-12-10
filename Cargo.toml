@@ -3,7 +3,7 @@ members = ["macros", "cli"]
 
 # Shared by every crate: they are released together, under one version.
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # Oldest Rust that builds ramen: what actix-web requires. CI checks it (ci.yml, msrv).
 rust-version = "1.89"
@@ -31,7 +31,7 @@ actix = ["dep:actix-web", "dep:getrandom"]
 
 [dependencies]
 # Exact version: the macro and the runtime only work as a pair.
-ramen-macros = { path = "macros", version = "=0.1.0" }
+ramen-macros = { path = "macros", version = "=0.2.0" }
 actix-web = { version = "4.22", optional = true, default-features = false, features = ["macros"] }
 getrandom = { version = "0.4", optional = true }
 

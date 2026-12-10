@@ -8,7 +8,7 @@ components: they are all in `ramen::ui` already. See
 ## Install
 
 Each [release](https://github.com/Sn0wAlice/ramen/releases) carries ready-made
-binaries, from the release after 0.1.0 on: Linux (x86_64, arm64, static), macOS
+binaries, from 0.2.0 on: Linux (x86_64, arm64, static), macOS
 (Apple silicon, Intel) and Windows (x86_64). On Linux or macOS:
 
 ```bash

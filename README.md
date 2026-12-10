@@ -13,7 +13,7 @@ the compiler escapes it, filters it and signs it.
 [![license: MIT](https://img.shields.io/badge/license-MIT-2f9e44.svg)](LICENSE)
 [![rust: 2024 edition](https://img.shields.io/badge/rust-2024_edition-14211b.svg)](Cargo.toml)
 [![actix-web 4](https://img.shields.io/badge/actix--web-4-f2a01b.svg)](docs/Actix.md)
-[![status: 0.1, not audited](https://img.shields.io/badge/status-0.1%2C_not_audited-d93d72.svg)](docs/Security.md#what-ramen-does-not-do)
+[![status: 0.2, not audited](https://img.shields.io/badge/status-0.2%2C_not_audited-d93d72.svg)](docs/Security.md#what-ramen-does-not-do)
 
 [Getting started](docs/Getting-Started.md) ·
 [Security](docs/Security.md) ·
@@ -192,7 +192,7 @@ error rather than a runtime surprise. → [Architecture](docs/Architecture.md)
 
 ## Status
 
-Version 0.1: tested, not published, **not audited yet**. The
+Version 0.2: tested, not published, **not audited yet**. The
 [roadmap](docs/Roadmap.md) lists what is planned: `if` / `for` in templates,
 streaming rendering, a remote component registry, an axum
 layer.

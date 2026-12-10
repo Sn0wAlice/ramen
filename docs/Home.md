@@ -55,7 +55,7 @@ async fn hello(name: String) -> Markup<'static> {
 
 ## Status
 
-Version 0.1. The template macros, the security layer, seven components, the
+Version 0.2. The template macros, the security layer, seven components, the
 `ramen add` CLI and the MCP server work and are tested. Nothing is audited
 yet: [Security](Security) says what each protection does not cover, and the
 [roadmap](Roadmap) lists what is missing.
