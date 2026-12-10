@@ -240,6 +240,7 @@ push and pull request.
 | Differential tests (`tests/differential.rs`) | The rendered HTML is read back by a WHATWG tokenizer (html5gum): a value never adds a tag or an attribute, and no runnable link survives. |
 | Middleware tests (`src/actix.rs`) | The CSRF decision table and the headers, error pages included. |
 | Fuzzing (`fuzz/`) | Two cargo-fuzz targets, `html` and `markdown`, run 10 minutes each every night from versioned seeds. |
+| Kani proof (`src/verify.rs`) | For *every* ASCII URL up to 6 bytes, not a sample: a URL the allowlist keeps has no scheme a browser would run. Weekly. |
 
 To fuzz locally (nightly Rust and `cargo install cargo-fuzz`):
 
@@ -247,6 +248,15 @@ To fuzz locally (nightly Rust and `cargo install cargo-fuzz`):
 cd fuzz
 cargo +nightly fuzz run html seeds/html
 ```
+
+To run the proof (`cargo install --locked kani-verifier && cargo kani setup`):
+
+```sh
+cargo kani --lib --no-default-features
+```
+
+What each guarantee protects, against whom, and which test checks it:
+[Threat model](Threat-Model).
 
 ## What ramen does not do
 

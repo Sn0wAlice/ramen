@@ -30,8 +30,8 @@ only.
 
 ## In scope
 
-Anything that breaks a guarantee written in [docs/Security.md](docs/Security.md),
-for example:
+Anything that breaks a guarantee written in [docs/Security.md](docs/Security.md)
+or listed in the [threat model](docs/Threat-Model.md), for example:
 
 - a `{value}` that ends up unescaped in element content or in an attribute;
 - a dynamic URL with a dangerous scheme that passes the allowlist;

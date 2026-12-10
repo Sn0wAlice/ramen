@@ -52,3 +52,7 @@ required-features = ["actix"]
 name = "render"
 harness = false
 required-features = ["actix"]
+
+# `cfg(kani)` is set by `cargo kani` (src/verify.rs).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

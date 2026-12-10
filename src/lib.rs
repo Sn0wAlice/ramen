@@ -71,6 +71,8 @@ pub mod md;
 #[cfg(test)]
 mod props;
 mod shared;
+#[cfg(kani)]
+mod verify;
 
 pub use shared::escape;
 

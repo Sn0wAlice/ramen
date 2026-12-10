@@ -25,6 +25,7 @@
 
 **Security**
 - [Security](Security)
+- [Threat model](Threat-Model)
 - [Actix integration](Actix)
 
 **Project**
