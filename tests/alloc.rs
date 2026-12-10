@@ -33,8 +33,10 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
-/// Allocations (and reallocations) made while building and rendering one page.
-fn count(page: impl FnOnce() -> Markup<'static>, ctx: &Ctx) -> usize {
+/// Allocations (and reallocations) made while building and rendering one page, in
+/// steady state: a first render teaches each template its size, as on a server.
+fn count(page: impl Fn() -> Markup<'static>, ctx: &Ctx) -> usize {
+    drop(page().render(ctx));
     let before = COUNT.with(Cell::get);
     let out = std::hint::black_box(page().render(ctx));
     let n = COUNT.with(Cell::get) - before;
@@ -80,6 +82,7 @@ fn list_page(n: usize) -> Markup<'static> {
 /// The budget: fails above it, and says so when the count dropped well below,
 /// so the budget gets tightened instead of silently going stale.
 fn within(name: &str, actual: usize, budget: usize) {
+    eprintln!("{name}: {actual} allocations (budget {budget})");
     assert!(
         actual <= budget,
         "{name}: {actual} allocations, budget {budget}: rendering got more expensive"
@@ -91,10 +94,9 @@ fn within(name: &str, actual: usize, budget: usize) {
 
 #[test]
 fn static_page_allocations() {
-    // The template closure captures nothing, so its Box is free. What remains is the
-    // buffer growing from empty, once per literal piece between two nonces.
-    // ponytail: 1 once render() starts from String::with_capacity (roadmap P2).
-    within("static page", count(static_page, &html_ctx()), 4);
+    // The template closure captures nothing, so its Box is free, and the buffer is
+    // reserved once at the size this template rendered before: one allocation.
+    within("static page", count(static_page, &html_ctx()), 1);
 }
 
 #[test]
@@ -103,9 +105,9 @@ fn dynamic_values_do_not_allocate_per_value() {
         let (a, b, c) = ("<a>", "x&y", "\"q\"");
         html! { <p title={a}>{a}{b}{c}{a}{b}{c}</p> }
     };
-    // The buffer growing, plus the Box of a capturing closure. Strings are escaped
-    // straight into the buffer: no allocation per value.
-    within("six values", count(page, &html_ctx()), 6);
+    // The buffer, plus the Box of a capturing closure. Strings are escaped straight
+    // into the buffer: no allocation per value.
+    within("six values", count(page, &html_ctx()), 2);
 }
 
 #[test]
@@ -115,24 +117,25 @@ fn a_list_costs_a_bounded_amount_per_row() {
     let base = count(|| html! { <ul>{Vec::<Markup<'static>>::new()}</ul> }, &ctx);
     let small = count(|| list_page(10), &ctx);
     let large = count(|| list_page(1000), &ctx);
-    // Per row: two format! strings, one Box for the row's closure, and one String for
-    // `{i}`: numbers go through to_string() before escaping.
-    // ponytail: write numbers with a stack buffer (itoa-style) to drop it to 3.
-    // The buffer grows by doubling, so it adds only a logarithmic number of reallocations.
+    // Per row: the caller's two format! strings and the Box of the row's closure.
+    // ramen adds nothing: `{i}` is formatted on the stack, the buffer is reserved once.
     let per_row = (large - small) as f64 / 990.0;
+    eprintln!(
+        "list: {per_row:.2} allocations per row (base {base}, 10 rows {small}, 1000 rows {large})"
+    );
     assert!(
-        per_row <= 4.05,
+        per_row <= 3.0,
         "{per_row:.2} allocations per row (base {base}, 10 rows {small}, 1000 rows {large})"
     );
 }
 
 #[test]
-fn markdown_rendering_stays_close_to_html() {
+fn markdown_rendering_costs_no_more_than_html() {
     let html = count(|| list_page(100), &html_ctx());
     let md = count(|| list_page(100), &md_ctx());
-    // Today the Markdown path allocates about 3.4 times more than HTML on a list
-    // (1404 against 413): per-element rewrites of the rendered content.
-    // ponytail: tighten when the one-pass Markdown path (roadmap P5) lands.
-    assert!(md * 10 <= html * 35, "markdown {md} against html {html}");
-    within("markdown static page", count(static_page, &md_ctx()), 11);
+    eprintln!("list of 100: html {html}, markdown {md} allocations");
+    // Elements rewritten in Markdown (links, list items) borrow a spare string and
+    // give it back, so the Markdown path allocates no more than the HTML one.
+    assert!(md <= html, "markdown {md} against html {html}");
+    within("markdown static page", count(static_page, &md_ctx()), 1);
 }

@@ -265,3 +265,38 @@ fn scripts_and_styles_always_carry_the_request_nonce() {
         assert_eq!(out.matches(&attr).count(), 3, "{out}");
     }
 }
+
+#[test]
+fn numbers_and_chars_render_like_display() {
+    let floats = [
+        0.0,
+        -0.0,
+        1.5,
+        -2.25,
+        1e300,
+        -1e-300,
+        f64::MAX,
+        f64::MIN_POSITIVE,
+        f64::NAN,
+        f64::INFINITY,
+    ];
+    for x in floats {
+        assert_eq!(
+            html! { <p data-x={x}>{x}</p> }.render(&ctx()),
+            format!(r#"<p data-x="{x}">{x}</p>"#)
+        );
+    }
+    for n in [0i128, -1, i128::MIN, i128::MAX] {
+        assert_eq!(html! { <p>{n}</p> }.render(&ctx()), format!("<p>{n}</p>"));
+    }
+    assert_eq!(
+        html! { <p>{u128::MAX}{usize::MAX}{-7i8}</p> }.render(&ctx()),
+        format!("<p>{}{}-7</p>", u128::MAX, usize::MAX)
+    );
+    for c in ['a', '<', '"', '\'', '&', 'é', '🍜'] {
+        assert_eq!(
+            html! { <p title={c}>{c}</p> }.render(&ctx()),
+            format!(r#"<p title="{e}">{e}</p>"#, e = esc(&c.to_string()))
+        );
+    }
+}

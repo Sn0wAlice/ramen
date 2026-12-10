@@ -74,6 +74,8 @@ mod shared;
 
 pub use shared::escape;
 
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
 /// The ready-made components. To change one, copy it into your project with
 /// `ramen add <name>` and edit your copy.
 #[cfg(feature = "ui")]
@@ -92,18 +94,40 @@ pub struct Ctx {
 }
 
 /// A piece of HTML, rendered lazily so it can read the request [`Ctx`].
-// ponytail: one Box per html! call; make it generic over the closure if profiling ever shows it.
-pub struct Markup<'a>(Box<RenderFn<'a>>);
+// ponytail: one Box per html! call that captures values (a closure capturing nothing
+// is free); make it generic over the closure if profiling ever shows it.
+pub struct Markup<'a> {
+    render: Box<RenderFn<'a>>,
+    /// Largest output this template has produced, to reserve the buffer once.
+    size: Option<&'static AtomicUsize>,
+}
 type RenderFn<'a> = dyn FnOnce(&mut String, &Ctx) + 'a;
 
 impl<'a> Markup<'a> {
     pub fn new(f: impl FnOnce(&mut String, &Ctx) + 'a) -> Self {
-        Self(Box::new(f))
+        Self {
+            render: Box::new(f),
+            size: None,
+        }
+    }
+
+    /// What `html!` builds: `size` is shared by every render of one template.
+    #[doc(hidden)]
+    pub fn sized(size: &'static AtomicUsize, f: impl FnOnce(&mut String, &Ctx) + 'a) -> Self {
+        Self {
+            render: Box::new(f),
+            size: Some(size),
+        }
     }
 
     pub fn render(self, ctx: &Ctx) -> String {
-        let mut buf = String::new();
-        (self.0)(&mut buf, ctx);
+        // ponytail: the largest page seen so far is reserved every time; a template
+        // that renders one huge page and then small ones keeps the large reservation.
+        let mut buf = String::with_capacity(self.size.map_or(0, |s| s.load(Relaxed)));
+        (self.render)(&mut buf, ctx);
+        if let Some(size) = self.size {
+            size.fetch_max(buf.len(), Relaxed);
+        }
         if ctx.markdown {
             md::finish(&mut buf);
         }
@@ -145,7 +169,7 @@ pub trait AttrValue {
 
 impl Render for Markup<'_> {
     fn render_to(self, buf: &mut String, ctx: &Ctx) {
-        (self.0)(buf, ctx)
+        (self.render)(buf, ctx)
     }
 }
 
@@ -214,14 +238,44 @@ macro_rules! impl_text {
             }
         })*
         $(impl Render for $d {
-            fn render_to(self, buf: &mut String, ctx: &Ctx) { md::text(&self.to_string(), buf, ctx) }
+            fn render_to(self, buf: &mut String, ctx: &Ctx) {
+                display(self, |s| md::text(s, buf, ctx))
+            }
         }
         impl AttrValue for $d {
             fn write_attr(self, name: &str, is_url: bool, buf: &mut String) {
-                write_str_attr(&self.to_string(), name, is_url, buf)
+                display(self, |s| write_str_attr(s, name, is_url, buf))
             }
         })*
     };
+}
+
+/// Formats a number or a char on the stack, so `{n}` allocates nothing. Only a float
+/// longer than the buffer (`1e300` prints 301 digits) takes the heap.
+fn display(value: impl std::fmt::Display, f: impl FnOnce(&str)) {
+    use std::fmt::Write;
+    struct Stack {
+        bytes: [u8; 64],
+        len: usize,
+    }
+    impl Write for Stack {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            let end = self.len + s.len();
+            let room = self.bytes.get_mut(self.len..end).ok_or(std::fmt::Error)?;
+            room.copy_from_slice(s.as_bytes());
+            self.len = end;
+            Ok(())
+        }
+    }
+    let mut stack = Stack {
+        bytes: [0; 64],
+        len: 0,
+    };
+    match write!(stack, "{value}") {
+        // Whole `str` pieces were copied, so the bytes are valid UTF-8.
+        Ok(()) => f(std::str::from_utf8(&stack.bytes[..stack.len]).expect("copied from str")),
+        Err(_) => f(&value.to_string()),
+    }
 }
 impl_text!(
     str: &str, String, &String, std::borrow::Cow<'_, str>;

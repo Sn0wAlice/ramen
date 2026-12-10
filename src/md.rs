@@ -6,7 +6,18 @@
 //! Markdown shape depends on their content (list items, links, code, tables) are
 //! rendered first, then rewritten in place.
 
+use std::cell::RefCell;
+use std::fmt::Write;
+use std::ops::Deref;
+
 use crate::{AttrValue, Ctx, shared};
+
+/// `write!` into a `String`, which cannot fail.
+macro_rules! put {
+    ($buf:expr, $($arg:tt)*) => {
+        let _ = write!($buf, $($arg)*);
+    };
+}
 
 /// In static Markdown text: a block boundary (blank line).
 const BREAK: char = '\u{1}';
@@ -89,8 +100,8 @@ pub fn attr<V: AttrValue>(
         return;
     }
     // Reuse the HTML path so the value goes through the same URL allowlist.
-    let mut html = String::new();
-    value.write_attr(name, is_url, &mut html);
+    let mut html = Taken::empty();
+    value.write_attr(name, is_url, &mut html.0);
     if html.is_empty() {
         return; // `false` or `None`: the attribute is absent.
     }
@@ -106,10 +117,67 @@ pub fn attr<V: AttrValue>(
     }
 }
 
+thread_local! {
+    /// Spare strings for `take`: an element's content is moved out, rewritten, and
+    /// the string comes back here, so a page reuses a handful of them.
+    static SPARE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Content taken out of the buffer, in a string that goes back to `SPARE` when dropped.
+struct Taken(String);
+
+impl Taken {
+    fn empty() -> Self {
+        Taken(SPARE.with(|s| s.borrow_mut().pop()).unwrap_or_default())
+    }
+}
+
+impl Deref for Taken {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        let mut s = std::mem::take(&mut self.0);
+        // ponytail: keeps up to 8 strings of up to 64 KiB per thread; a page with
+        // deeper nesting or bigger blocks just allocates for the rest.
+        if s.capacity() <= 64 * 1024 {
+            s.clear();
+            SPARE.with(|spare| {
+                let mut spare = spare.borrow_mut();
+                if spare.len() < 8 {
+                    spare.push(s);
+                }
+            });
+        }
+    }
+}
+
 /// Takes back what was rendered since `start`.
-fn take(buf: &mut String, start: usize) -> String {
+fn take(buf: &mut String, start: usize) -> Taken {
     // A block boundary may have trimmed spaces that were before `start`.
-    buf.split_off(start.min(buf.len()))
+    let start = start.min(buf.len());
+    let mut taken = Taken::empty();
+    taken.0.push_str(&buf[start..]);
+    buf.truncate(start);
+    taken
+}
+
+/// Writes `s` with its line breaks turned into spaces.
+fn flat(buf: &mut String, s: &str) {
+    for (i, part) in s.split('\n').enumerate() {
+        if i > 0 {
+            buf.push(' ');
+        }
+        buf.push_str(part);
+    }
+}
+
+fn ticks(buf: &mut String, n: usize) {
+    buf.extend(std::iter::repeat_n('`', n));
 }
 
 fn pieces(parts: &str, key: char) -> impl Iterator<Item = &str> {
@@ -130,12 +198,17 @@ pub fn link(buf: &mut String, ctx: &Ctx, start: usize) {
         return;
     }
     let parts = take(buf, start);
-    let text = piece(&parts, 't').replace('\n', " ");
-    let (url, text) = (piece(&parts, 'h'), text.trim());
+    let (url, text) = (piece(&parts, 'h'), piece(&parts, 't'));
     match (url.is_empty(), text.is_empty()) {
-        (true, _) => buf.push_str(text),
-        (false, true) => buf.push_str(&format!("<{url}>")),
-        (false, false) => buf.push_str(&format!("[{text}]({url})")),
+        (true, _) => flat(buf, text),
+        (false, true) => {
+            put!(buf, "<{url}>");
+        }
+        (false, false) => {
+            buf.push('[');
+            flat(buf, text);
+            put!(buf, "]({url})");
+        }
     }
 }
 
@@ -149,7 +222,7 @@ pub fn image(buf: &mut String, ctx: &Ctx, start: usize) {
     if src.is_empty() {
         buf.push_str(alt)
     } else {
-        buf.push_str(&format!("![{alt}]({src})"))
+        put!(buf, "![{alt}]({src})");
     }
 }
 
@@ -188,7 +261,7 @@ pub fn ordered(buf: &mut String, ctx: &Ctx, start: usize) {
     for l in body.split_inclusive('\n') {
         if let Some(rest) = l.strip_prefix("- ") {
             n += 1;
-            buf.push_str(&format!("{n}. {rest}"));
+            put!(buf, "{n}. {rest}");
         } else if l.starts_with("  ") {
             // "1. " is one wider than "- ".
             buf.push(' ');
@@ -223,9 +296,12 @@ pub fn fence(buf: &mut String, ctx: &Ctx, start: usize) {
         return;
     }
     let body = shared::md_unescape(&take(buf, start));
-    let fence = "`".repeat(backticks(&body).max(2) + 1);
+    let n = backticks(&body).max(2) + 1;
     line(buf);
-    buf.push_str(&format!("{fence}\n{}\n{fence}\n", body.trim_matches('\n')));
+    ticks(buf, n);
+    put!(buf, "\n{}\n", body.trim_matches('\n'));
+    ticks(buf, n);
+    buf.push('\n');
 }
 
 /// `<code>` outside `<pre>`.
@@ -235,13 +311,15 @@ pub fn code(buf: &mut String, ctx: &Ctx, start: usize) {
     }
     let body = shared::md_unescape(&take(buf, start));
     let body = body.trim();
-    let ticks = "`".repeat(backticks(body) + 1);
+    let n = backticks(body) + 1;
     let pad = if body.starts_with('`') || body.ends_with('`') {
         " "
     } else {
         ""
     };
-    buf.push_str(&format!("{ticks}{pad}{body}{pad}{ticks}"));
+    ticks(buf, n);
+    put!(buf, "{pad}{body}{pad}");
+    ticks(buf, n);
 }
 
 /// `<td>` / `<th>`.
@@ -250,7 +328,9 @@ pub fn cell(buf: &mut String, ctx: &Ctx, start: usize) {
         return;
     }
     let body = take(buf, start);
-    buf.push_str(&format!("| {} ", body.trim().replace('\n', " ")));
+    buf.push_str("| ");
+    flat(buf, body.trim());
+    buf.push(' ');
 }
 
 /// `<tr>`.
@@ -278,7 +358,11 @@ pub fn table(buf: &mut String, ctx: &Ctx, start: usize) {
     // Cell separators are the `|` that are not escaped.
     let cells = (head.matches('|').count() - head.matches("\\|").count()).saturating_sub(1);
     line(buf);
-    buf.push_str(&format!("{head}\n|{}\n", " --- |".repeat(cells.max(1))));
+    put!(buf, "{head}\n|");
+    for _ in 0..cells.max(1) {
+        buf.push_str(" --- |");
+    }
+    buf.push('\n');
     for r in rows {
         buf.push_str(r);
         buf.push('\n');
@@ -304,7 +388,7 @@ fn field(buf: &mut String, parts: &str, kind: &str) {
         notes.push(format!("value \"{value}\""));
     }
     line(buf);
-    buf.push_str(&format!("- {name} ({})\n", notes.join(", ")));
+    put!(buf, "- {name} ({})\n", notes.join(", "));
 }
 
 /// `<input>`.
@@ -340,7 +424,7 @@ pub fn option(buf: &mut String, ctx: &Ctx, start: usize) {
     } else {
         't'
     };
-    buf.push_str(&format!("{PART}o{}", piece(&parts, key)));
+    put!(buf, "{PART}o{}", piece(&parts, key));
 }
 
 /// `<select>`.
@@ -361,8 +445,9 @@ pub fn button(buf: &mut String, ctx: &Ctx, start: usize) {
     }
     let parts = take(buf, start);
     if !matches!(piece(&parts, 'y'), "button" | "reset") {
-        let text = piece(&parts, 't').replace('\n', " ");
-        buf.push_str(&format!("{PART}b{}{PART};", text.trim()));
+        put!(buf, "{PART}b");
+        flat(buf, piece(&parts, 't'));
+        put!(buf, "{PART};");
     }
 }
 
@@ -397,13 +482,14 @@ pub fn form(buf: &mut String, ctx: &Ctx, start: usize) {
         url => url,
     };
     line(buf);
-    buf.push_str(&format!(
+    put!(
+        buf,
         "Action: **{}** `{method} {url}`\n",
         title.as_deref().unwrap_or("Submit")
-    ));
+    );
     let confirm = piece(head, 'c');
     if !confirm.is_empty() {
-        buf.push_str(&format!("\nAsk a person before submitting: {confirm}\n"));
+        put!(buf, "\nAsk a person before submitting: {confirm}\n");
     }
     buf.push('\n');
     buf.push_str(body.trim());
@@ -420,7 +506,8 @@ pub fn skip(buf: &mut String, ctx: &Ctx, start: usize) {
 /// End of a whole document.
 pub fn finish(buf: &mut String) {
     buttons(buf); // Buttons that were not in a form do nothing an agent can use.
-    let trimmed = buf.trim().to_string();
-    *buf = trimmed;
+    buf.truncate(buf.trim_end().len());
+    let lead = buf.len() - buf.trim_start().len();
+    buf.drain(..lead);
     buf.push('\n');
 }

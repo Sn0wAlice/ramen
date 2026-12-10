@@ -325,13 +325,20 @@ fn closure(nodes: &[Node], errors: &mut Vec<syn::Error>, file: bool) -> TokenStr
         pre: false,
         skip: 0,
         vars: 0,
+        size: 0,
     };
     out.nodes(nodes);
     out.flush();
-    let stmts = out.stmts;
-    quote!(::ramen::Markup::new(
-        move |__ramen_buf: &mut ::std::string::String, __ramen_ctx: &::ramen::Ctx| { #(#stmts)* }
-    ))
+    let (stmts, size) = (out.stmts, out.size);
+    // One size per template, shared by its renders: the buffer is reserved once.
+    quote!({
+        static __RAMEN_SIZE: ::std::sync::atomic::AtomicUsize =
+            ::std::sync::atomic::AtomicUsize::new(#size);
+        ::ramen::Markup::sized(
+            &__RAMEN_SIZE,
+            move |__ramen_buf: &mut ::std::string::String, __ramen_ctx: &::ramen::Ctx| { #(#stmts)* },
+        )
+    })
 }
 
 /// Statements of one render closure. Static output is kept as a pair, HTML and
@@ -349,6 +356,8 @@ struct Out<'e> {
     skip: usize,
     /// Counter for the names of the `let start = buf.len()` variables.
     vars: usize,
+    /// Bytes of static HTML: the first guess at the size of a render.
+    size: usize,
 }
 
 impl Out<'_> {
@@ -357,6 +366,7 @@ impl Out<'_> {
             return;
         }
         let (html, md) = (std::mem::take(&mut self.lit), std::mem::take(&mut self.md));
+        self.size += html.len();
         let write = format_ident!("{}", if self.pre { "lit_verbatim" } else { "lit" });
         self.stmts
             .push(quote!(::ramen::md::#write(__ramen_buf, __ramen_ctx, #html, #md);));
@@ -491,7 +501,7 @@ impl Out<'_> {
             } else if let Some(value) = attr.value_literal_string() {
                 if part != '\0' {
                     let plain = if self.file {
-                        decode_entities(&value)
+                        decode_entities(&value).into_owned()
                     } else {
                         value.clone()
                     };

@@ -15,7 +15,7 @@ use actix_web::{
     error::{ErrorForbidden, ErrorInternalServerError, InternalError},
     http::header::{self, HeaderMap, HeaderName, HeaderValue},
     middleware::Next,
-    web::Data,
+    web::{Bytes, Data},
 };
 
 use crate::{Ctx, Markup};
@@ -108,7 +108,8 @@ pub async fn security(
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(ErrorInternalServerError)?;
     let nonce = format!("{:032x}", u128::from_ne_bytes(bytes));
-    let csp = HeaderValue::from_str(&cfg.csp.replace("{nonce}", &nonce))
+    // The policy string becomes the header's bytes as is, without a second copy.
+    let csp = HeaderValue::from_maybe_shared(Bytes::from(cfg.csp.replace("{nonce}", &nonce)))
         .map_err(ErrorInternalServerError)?;
     let secure = |headers: &mut HeaderMap| {
         headers.insert(header::CONTENT_SECURITY_POLICY, csp.clone());

@@ -6,18 +6,31 @@
 //! files outside its own folder. A test in `ramen` fails if the copies differ.
 #![allow(dead_code)]
 
+/// Bytes that `escape` replaces, as a table: one lookup per byte on the hot path.
+const SPECIAL: [bool; 256] = {
+    let mut t = [false; 256];
+    t[b'&' as usize] = true;
+    t[b'<' as usize] = true;
+    t[b'>' as usize] = true;
+    t[b'"' as usize] = true;
+    t[b'\'' as usize] = true;
+    t
+};
+
 pub fn escape(s: &str, buf: &mut String) {
     // Copy clean runs in one go. The five escaped characters are ASCII, so
     // slicing at their byte index never splits a multi-byte character.
     let mut last = 0;
-    for (i, b) in s.bytes().enumerate() {
+    for (i, &b) in s.as_bytes().iter().enumerate() {
+        if !SPECIAL[b as usize] {
+            continue;
+        }
         let entity = match b {
             b'&' => "&amp;",
             b'<' => "&lt;",
             b'>' => "&gt;",
             b'"' => "&quot;",
-            b'\'' => "&#39;",
-            _ => continue,
+            _ => "&#39;",
         };
         buf.push_str(&s[last..i]);
         buf.push_str(entity);
@@ -27,9 +40,10 @@ pub fn escape(s: &str, buf: &mut String) {
 }
 
 /// The inverse of [`escape`], plus the entities people type by hand in HTML files.
-pub fn decode_entities(s: &str) -> String {
+/// Text without `&` is returned as it is, without a copy.
+pub fn decode_entities(s: &str) -> std::borrow::Cow<'_, str> {
     if !s.contains('&') {
-        return s.to_string();
+        return s.into();
     }
     s.replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -38,6 +52,7 @@ pub fn decode_entities(s: &str) -> String {
         .replace("&apos;", "'")
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
+        .into()
 }
 
 /// Characters that always get a backslash in Markdown text.
