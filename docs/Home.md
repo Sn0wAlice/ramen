@@ -1,21 +1,24 @@
-# ramen
+<p align="center"><img alt="ramen" src="https://raw.githubusercontent.com/Sn0wAlice/ramen/main/assets/logo.svg" width="280"></p>
 
-**HTML templating for actix-web where the template compiler does the security work.**
+<p align="center"><b>Security you can't forget to call.</b></p>
 
-ramen is a Rust library with three ideas:
+ramen is HTML templating for actix-web where the safe page is the one you get
+by writing the obvious template. Three ideas:
 
-1. **Templates are HTML, compiled.** You write ordinary `.html` files (or
-   inline HTML with the `html!` macro) with Rust values in braces. They are
-   checked and compiled with your code: there is no template language to learn
-   and no file loaded at runtime.
-2. **Security is native.** Because the macro sees every tag and attribute at
-   compile time, it escapes values, filters URLs, puts the CSP nonce on scripts
-   and refuses dangerous markup, without you asking. A middleware sets the
-   matching HTTP headers.
-3. **Components are ready, and yours to change.** `ramen::ui` ships a set of
-   components you can use straight away. When one does not fit, `ramen add`
-   copies its file into your project, in the shadcn spirit, and your copy
-   replaces the library version.
+1. **Templates are HTML, compiled.** You write ordinary `.html` files, or
+   inline HTML with the `html!` macro, with Rust values in braces. They are
+   checked and compiled with your code: no template language to learn, no file
+   loaded at runtime.
+2. **The compiler does the security work.** The macro sees every tag and
+   attribute, so it escapes values, filters URLs, puts the CSP nonce on scripts
+   and refuses dangerous markup. There is no "safe" function to remember and no
+   flag to turn it off. A middleware sets the matching HTTP headers.
+3. **Components are ready, and yours to change.** `ramen::ui` ships components
+   you can use straight away. When one does not fit, `ramen add` copies its
+   file into your project and your copy replaces the library version.
+
+Every page is also served as Markdown to AI agents that ask for it, and
+`ramen mcp` lets them find and add components.
 
 ```html
 <!-- templates/hello.html -->
@@ -52,9 +55,10 @@ async fn hello(name: String) -> Markup<'static> {
 
 ## Status
 
-ramen is an early draft. The template macros, the security layer and seven
-components, the `ramen add` CLI and the MCP server work and are tested. What
-is still missing is on the [roadmap](Roadmap).
+Version 0.1. The template macros, the security layer, seven components, the
+`ramen add` CLI and the MCP server work and are tested. Nothing is audited
+yet: [Security](Security) says what each protection does not cover, and the
+[roadmap](Roadmap) lists what is missing.
 
 ## About this folder
 
