@@ -144,6 +144,133 @@ impl Default for Markup<'_> {
 /// Escape hatch: HTML you vouch for, written without escaping.
 pub struct Raw<T>(pub T);
 
+/// An image as a `data:` URL, for `src={...}`: the one kind of `data:` URL let
+/// through. PNG, JPEG, GIF or WebP in base64, nothing else; never SVG, which can
+/// carry scripts. A value that does not match becomes `#`, like any refused URL.
+///
+/// ```
+/// use ramen::{Ctx, DataImage, html};
+/// let png: &[u8] = b"\x89PNG\r\n\x1a\n...";
+/// let avatar = DataImage::encode(png).unwrap(); // the type comes from the bytes
+/// let out = html! { <img src={avatar} alt="" /> }.render(&Ctx::default());
+/// assert!(out.starts_with(r#"<img src="data:image/png;base64,iVBORw0KGgo"#));
+///
+/// let svg = DataImage("data:image/svg+xml;base64,PHN2Zz4=");
+/// let out = html! { <img src={svg} alt="" /> }.render(&Ctx::default());
+/// assert_eq!(out, r##"<img src="#" alt="">"##);
+/// ```
+pub struct DataImage<T>(pub T);
+
+impl DataImage<String> {
+    /// Encodes image bytes, typed by their signature. `None` if they are not PNG,
+    /// JPEG, GIF or WebP.
+    pub fn encode(bytes: &[u8]) -> Option<Self> {
+        let mime = match bytes {
+            [0x89, b'P', b'N', b'G', ..] => "png",
+            [0xff, 0xd8, 0xff, ..] => "jpeg",
+            [b'G', b'I', b'F', b'8', ..] => "gif",
+            [
+                b'R',
+                b'I',
+                b'F',
+                b'F',
+                _,
+                _,
+                _,
+                _,
+                b'W',
+                b'E',
+                b'B',
+                b'P',
+                ..,
+            ] => "webp",
+            _ => return None,
+        };
+        const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut url = String::with_capacity(23 + bytes.len().div_ceil(3) * 4);
+        url.push_str("data:image/");
+        url.push_str(mime);
+        url.push_str(";base64,");
+        for chunk in bytes.chunks(3) {
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+            for i in 0..4 {
+                url.push(if i <= chunk.len() {
+                    B64[(n >> (18 - 6 * i) & 63) as usize] as char
+                } else {
+                    '='
+                });
+            }
+        }
+        Some(Self(url))
+    }
+}
+
+/// `data:image/{png,jpeg,gif,webp};base64,` then base64 only: nothing a browser
+/// could run, and no character to escape.
+fn data_image(url: &str) -> bool {
+    ["png", "jpeg", "gif", "webp"].iter().any(|mime| {
+        url.strip_prefix("data:image/")
+            .and_then(|rest| rest.strip_prefix(mime))
+            .and_then(|rest| rest.strip_prefix(";base64,"))
+            .is_some_and(|data| {
+                data.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+            })
+    })
+}
+
+impl<T: AsRef<str>> AttrValue for DataImage<T> {
+    fn write_attr(self, name: &str, _: bool, buf: &mut String) {
+        let url = self.0.as_ref();
+        write_str_attr(if data_image(url) { url } else { "#" }, name, false, buf)
+    }
+}
+
+/// Data for your scripts, without `Raw`: `{Json("user", json)}` renders
+/// `<script type="application/json" id="user">...</script>`. Pass JSON text, from
+/// `serde_json::to_string` or any serializer; read it with
+/// `JSON.parse(document.getElementById("user").textContent)`.
+///
+/// `<`, `>` and `&` are written as `\u003c`, `\u003e`, `\u0026`: the same JSON,
+/// and no `</script>` or `<!--` can end the block early. The block is data, not
+/// code, so it needs no nonce. It is left out of the Markdown rendering.
+///
+/// ```
+/// use ramen::{Ctx, Json, html};
+/// let json = r#"{"name":"</script><script>alert(1)"}"#;
+/// let out = html! { <body>{Json("user", json)}</body> }.render(&Ctx::default());
+/// assert_eq!(
+///     out,
+///     r#"<body><script type="application/json" id="user">{"name":"\u003c/script\u003e\u003cscript\u003ealert(1)"}</script></body>"#
+/// );
+/// ```
+pub struct Json<I, J>(pub I, pub J);
+
+impl<I: AsRef<str>, J: AsRef<str>> Render for Json<I, J> {
+    fn render_to(self, buf: &mut String, ctx: &Ctx) {
+        if ctx.markdown {
+            return;
+        }
+        buf.push_str(r#"<script type="application/json" id=""#);
+        escape(self.0.as_ref(), buf);
+        buf.push_str("\">");
+        let json = self.1.as_ref();
+        buf.reserve(json.len());
+        for c in json.chars() {
+            match c {
+                '<' => buf.push_str("\\u003c"),
+                '>' => buf.push_str("\\u003e"),
+                '&' => buf.push_str("\\u0026"),
+                c => buf.push(c),
+            }
+        }
+        buf.push_str("</script>");
+    }
+}
+
 /// Allowlist: relative URLs, or an http/https/mailto/tel scheme. Anything else
 /// (`javascript:`, `data:`, `vbscript:`, whitespace tricks) is refused.
 fn safe_url(s: &str) -> bool {

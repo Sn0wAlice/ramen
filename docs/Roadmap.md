@@ -28,8 +28,6 @@ The [MCP server](MCP) and the [Markdown rendering](Markdown) exist. Planned:
   values beforehand.
 - Hot reload of `.html` files in development, without recompiling.
 - Line numbers in errors that come from an `.html` file.
-- An opt-in for `data:` image URLs.
-- A typed way to pass JSON data to a script.
 - Streaming rendering for large pages.
 
 ## Security

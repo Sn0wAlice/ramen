@@ -184,12 +184,43 @@ html! {
 }
 ```
 
+For structured data, render a JSON block with `Json(id, json)`. It takes JSON
+text, from `serde_json::to_string` or any serializer, and writes it so that
+nothing in it can close the block:
+
+```rust
+use ramen::Json;
+let json = serde_json::to_string(&user)?;
+html! {
+    {Json("user", json)}
+    <script>"const user = JSON.parse(document.getElementById('user').textContent);"</script>
+}
+```
+
 Both tags receive the CSP nonce automatically. See [Security](Security#csp-nonce).
+The JSON block is data, not code, so it has none and needs none.
+
+## Images as data: URLs
+
+Dynamic URLs refuse `data:`. For an image you hold as bytes (an avatar from the
+database), `DataImage::encode` builds the URL, typed from the bytes' signature:
+PNG, JPEG, GIF or WebP, never SVG. It returns `None` for anything else.
+
+```rust
+use ramen::DataImage;
+let avatar = DataImage::encode(&bytes); // Option<DataImage<String>>
+html! { <img src={avatar} alt="" /> }   // no src attribute when None
+```
+
+`DataImage(url)` takes a URL you already have, and checks it: `#` unless it is
+`data:image/png|jpeg|gif|webp;base64,` followed by base64. In the Markdown
+rendering, such an image keeps only its alt text.
 
 ## Raw HTML
 
 `Raw` writes a string without escaping. It is the one escape hatch: use it only
-for HTML you produced yourself or sanitised.
+for HTML you produced yourself or sanitised. For JSON data and images, `Json`
+and `DataImage` above do the job without it.
 
 ```rust
 use ramen::Raw;

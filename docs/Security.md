@@ -60,6 +60,10 @@ html! { <a href={link}>"site"</a> }      // <a href="#">site</a>
 Literal URLs you type in the template (`href="..."`) are trusted and not
 checked.
 
+The one way to pass a `data:` URL is `DataImage`: base64 PNG, JPEG, GIF or
+WebP only, which a browser displays and never runs. SVG is refused, since an
+SVG image can carry scripts. See [Templates](Templates#images-as-data-urls).
+
 ## CSP nonce
 
 A Content Security Policy tells the browser which scripts may run. ramen uses a
@@ -252,8 +256,6 @@ Being clear about limits is part of a security feature.
   accept rich text from users, sanitise it first with a dedicated library.
 - **Inline `style="..."` attributes are blocked by the default CSP.** Use
   classes, or relax `style-src` knowingly.
-- **`data:` URLs are refused in dynamic attributes**, including harmless
-  images. There is no per-attribute exception yet.
 - **CSS and JavaScript contexts have no escaping**, which is why values are not
   allowed there at all.
 - **Authentication, sessions, rate limiting and input validation** are outside

@@ -69,7 +69,9 @@ html! { <h1>{user.name} {badge}</h1> <ul>{rows}</ul> }
 
 A dynamic `href` / `src` / `action` only keeps relative URLs and `http`,
 `https`, `mailto`, `tel`. Anything else, `javascript:` and `data:` included,
-renders as `#`. That is intended: do not work around it.
+renders as `#`. That is intended: do not work around it. For an image held as
+bytes, use `ramen::DataImage::encode(&bytes)`; for data a script needs, render
+`ramen::Json("id", json_text)` and read it with `JSON.parse`.
 
 `ramen::Raw(string)` writes HTML unescaped. Use it only for HTML the
 application produced or sanitised, never for user input.

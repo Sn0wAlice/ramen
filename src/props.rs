@@ -3,7 +3,7 @@
 //! failure prints the input and replays identically.
 
 use crate::shared::{decode_entities, escape, md_escape, md_unescape};
-use crate::{Ctx, Raw, html, safe_url};
+use crate::{Ctx, DataImage, Json, Raw, html, safe_url};
 
 /// Pieces that matter to HTML, URLs and Markdown, plus some ordinary text.
 const TOKENS: &[&str] = &[
@@ -299,4 +299,132 @@ fn numbers_and_chars_render_like_display() {
             format!(r#"<p title="{e}">{e}</p>"#, e = esc(&c.to_string()))
         );
     }
+}
+
+/// Base64 decoding, written apart from the encoder it checks.
+fn unbase64(s: &str) -> Vec<u8> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => panic!("not base64: {c}"),
+    };
+    let mut out = Vec::new();
+    for quad in s.as_bytes().chunks(4) {
+        assert_eq!(quad.len(), 4, "{s}");
+        let pad = quad.iter().filter(|&&c| c == b'=').count();
+        let n = quad[..4 - pad]
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &c)| n | (value(c) as u32) << (18 - 6 * i));
+        out.extend(&n.to_be_bytes()[1..4 - pad]);
+    }
+    out
+}
+
+#[test]
+fn data_images_encode_their_bytes_and_their_type() {
+    let mut rng = Rng(0x1ce_cafe);
+    let signatures: [(&[u8], &str); 4] = [
+        (b"\x89PNG\r\n\x1a\n", "png"),
+        (b"\xff\xd8\xff\xe0", "jpeg"),
+        (b"GIF89a", "gif"),
+        (b"RIFF\0\0\0\0WEBPVP8 ", "webp"),
+    ];
+    for i in 0..4_000 {
+        let (signature, mime) = signatures[i % 4];
+        let mut bytes = signature.to_vec();
+        bytes.extend((0..rng.next() % 40).map(|_| rng.next() as u8));
+        let url = DataImage::encode(&bytes).unwrap().0;
+        let data = url
+            .strip_prefix(&format!("data:image/{mime};base64,"))
+            .unwrap_or_else(|| panic!("{url}"));
+        assert_eq!(unbase64(data), bytes, "{url}");
+        let src = url.as_str();
+        let out = html! { <img src={DataImage(src)} /> }.render(&ctx());
+        assert_eq!(out, format!("<img src=\"{url}\">"));
+    }
+    for other in [
+        &b"<svg onload=alert(1)>"[..],
+        b"<?xml",
+        b"%PDF",
+        b"",
+        b"\x89PN",
+    ] {
+        assert!(DataImage::encode(other).is_none(), "{other:?}");
+    }
+}
+
+#[test]
+fn only_base64_raster_images_pass_as_data_images() {
+    let ok = "data:image/png;base64,iVBORw0KGgo=";
+    let out = html! { <img src={DataImage(ok)} /> }.render(&ctx());
+    assert_eq!(out, format!("<img src=\"{ok}\">"));
+    for refused in [
+        "data:image/svg+xml;base64,PHN2Zz4=",
+        "data:image/svg+xml,<svg onload=alert(1)>",
+        "data:text/html;base64,PHNjcmlwdD4=",
+        "DATA:image/png;base64,iVBORw0KGgo=",
+        " data:image/png;base64,iVBORw0KGgo=",
+        "data:image/png,iVBORw0KGgo=",
+        "data:image/png;base64,iVBO Rw0KGgo=",
+        "data:image/png;base64,\"><script>",
+        "data:image/pngx;base64,AAAA",
+        "javascript:alert(1)",
+        "https://example.com/a.png",
+    ] {
+        let out = html! { <img src={DataImage(refused)} /> }.render(&ctx());
+        assert_eq!(out, r##"<img src="#">"##, "{refused}");
+    }
+    each(20_000, |s| {
+        let url = format!("data:image/png;base64,{s}");
+        let given = url.as_str();
+        let out = html! { <img src={DataImage(given)} /> }.render(&ctx());
+        let src = out
+            .strip_prefix("<img src=\"")
+            .unwrap()
+            .strip_suffix("\">")
+            .unwrap();
+        assert!(src == "#" || src == url, "{s:?} -> {out}");
+        assert!(!src.contains(['"', '<', '>', '&', ' ']), "{s:?} -> {out}");
+    });
+}
+
+#[test]
+fn data_images_stay_out_of_the_markdown_rendering() {
+    let md = Ctx {
+        nonce: String::new(),
+        markdown: true,
+    };
+    let url = "data:image/png;base64,iVBORw0KGgo=";
+    let out = html! { <p><img src={DataImage(url)} alt="Avatar" /></p> }.render(&md);
+    assert_eq!(out.trim(), "Avatar");
+}
+
+#[test]
+fn json_cannot_leave_its_script_block() {
+    each(20_000, |s| {
+        let out = html! { <div>{Json(s, s)}</div> }.render(&ctx());
+        let rest = out
+            .strip_prefix("<div><script type=\"application/json\" id=\"")
+            .unwrap_or_else(|| panic!("{s:?} -> {out}"));
+        let (id, rest) = rest.split_once("\">").unwrap();
+        assert_eq!(decode_entities(id), s, "{out}");
+        let body = rest.strip_suffix("</script></div>").unwrap();
+        // Nothing that can end or bend the block, and the same text once read.
+        assert!(!body.contains(['<', '>']), "{s:?} -> {out}");
+        let read = body
+            .replace("\\u003c", "<")
+            .replace("\\u003e", ">")
+            .replace("\\u0026", "&");
+        assert_eq!(read, s, "{out}");
+    });
+    let md = Ctx {
+        nonce: String::new(),
+        markdown: true,
+    };
+    let out = html! { <p>"Data" {Json("d", "{}")}</p> }.render(&md);
+    assert_eq!(out.trim(), "Data");
 }

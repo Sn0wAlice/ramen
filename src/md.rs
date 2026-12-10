@@ -108,6 +108,10 @@ pub fn attr<V: AttrValue>(
     // A boolean attribute (` required`) has no value.
     let quoted = html.split_once("=\"").map_or("", |(_, quoted)| quoted);
     let value = shared::decode_entities(quoted.trim_end_matches('"'));
+    // A `DataImage` is kilobytes of base64 an agent cannot read: keep the alt text.
+    if part == 's' && value.starts_with("data:") {
+        return;
+    }
     buf.push(PART);
     buf.push(part);
     if matches!(part, 'h' | 's' | 'u') {

@@ -7,7 +7,7 @@
 //! these check the result where it matters, in the parser.
 
 use html5gum::{Token, Tokenizer};
-use ramen::{Ctx, Markup, html};
+use ramen::{Ctx, Json, Markup, html};
 
 /// What the tokenizer saw, without spans and parse errors. Adjacent text is merged.
 #[derive(Debug, PartialEq)]
@@ -250,5 +250,20 @@ fn links_the_browser_would_run_never_reach_it() {
         {
             panic!("{s:?} reached the browser as a {scheme:?} link: {html:?}");
         }
+    });
+}
+
+#[test]
+fn json_blocks_are_one_text_token() {
+    each(5_000, |s| {
+        let html = html! { <div>{Json("data", s)}</div> }.render(&Ctx::default());
+        let toks = normalised(tokens(&html));
+        // Whatever the parser's state inside <script>, no `<` means no tag.
+        assert!(
+            matches!(&toks[..], [Tok::Start(div, _), Tok::Start(script, _), rest @ .., Tok::End(e1), Tok::End(e2)]
+                if div == "div" && script == "script" && e1 == "script" && e2 == "div"
+                    && rest.iter().all(|t| matches!(t, Tok::Text(_)))),
+            "{s:?} -> {html:?}"
+        );
     });
 }
