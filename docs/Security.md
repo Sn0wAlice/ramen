@@ -196,6 +196,26 @@ App::new()
 | `markdown` | `bool` | Serve the [Markdown rendering](Markdown) to clients that ask for `text/markdown`. On by default. |
 | `headers` | `Vec<(HeaderName, HeaderValue)>` | The other headers. Add, change or remove entries. |
 
+## How it is tested
+
+Each guarantee above has a test that fails if it breaks. CI runs them on every
+push and pull request.
+
+| Test | What it checks |
+| --- | --- |
+| `compile_fail` doctests (`src/lib.rs`) | Each refused construction stays refused. |
+| Property tests (`src/props.rs`) | Tens of thousands of hostile values: escaping, the URL allowlist against a browser's reading of the scheme, Markdown escaping, the nonce. |
+| Differential tests (`tests/differential.rs`) | The rendered HTML is read back by a WHATWG tokenizer (html5gum): a value never adds a tag or an attribute, and no runnable link survives. |
+| Middleware tests (`src/actix.rs`) | The CSRF decision table and the headers, error pages included. |
+| Fuzzing (`fuzz/`) | Two cargo-fuzz targets, `html` and `markdown`, run 10 minutes each every night from versioned seeds. |
+
+To fuzz locally (nightly Rust and `cargo install cargo-fuzz`):
+
+```sh
+cd fuzz
+cargo +nightly fuzz run html seeds/html
+```
+
 ## What ramen does not do
 
 Being clear about limits is part of a security feature.

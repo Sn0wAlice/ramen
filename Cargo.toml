@@ -39,6 +39,7 @@ getrandom = { version = "0.4", optional = true }
 # Only what the tests, the demo and the benchmark use. actix's default features
 # (cookies, HTTP/2, compression) bring crates with open RustSec advisories.
 actix-web = { version = "4.22", default-features = false, features = ["macros"] }
+html5gum = "0.9.2"
 serde = { version = "1", features = ["derive"] }
 
 [[example]]
