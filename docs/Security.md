@@ -112,21 +112,31 @@ and the middleware reads that:
 | Request | Decision |
 | --- | --- |
 | `GET`, `HEAD`, `OPTIONS`, `TRACE` | Allowed. These must not change state. |
+| `Origin` listed in `allowed_origins` | Allowed. |
 | `Sec-Fetch-Site: same-origin` or `none` | Allowed. |
-| `Sec-Fetch-Site: same-site` or `cross-site` | Refused with `403`. |
-| No `Sec-Fetch-Site`, `Origin` equal to the request host | Allowed. |
-| No `Sec-Fetch-Site`, `Origin` different from the request host | Refused with `403`. |
+| `Sec-Fetch-Site` with any other value (`same-site`, `cross-site`, ...) | Refused with `403`. |
+| No `Sec-Fetch-Site`, `Origin` equal to the request's origin | Allowed. |
+| No `Sec-Fetch-Site`, any other `Origin` (including `null`) | Refused with `403`. |
 | Neither header | Allowed: not a browser (curl, an API client), so no cookies to abuse. |
+
+The request's origin is its scheme, host and port, compared without regard to
+case: `http://example.com` posting to `https://example.com` is refused, like
+`http://example.com:8080`.
 
 Consequences worth knowing:
 
 - Forms need nothing: no hidden field, no extractor.
 - A state change behind a `GET` route is not protected. Use `POST`.
-- A legitimate cross-origin `POST` (a webhook from another service sent by a
-  browser, a separate front-end origin) is refused. Set `csrf: false` and
-  handle those routes yourself.
-- Behind a reverse proxy, the host is taken from actix's connection info, which
-  honours forwarding headers. Make sure your proxy sets them.
+- A legitimate cross-origin `POST` from a browser (a separate front-end
+  origin, a partner site) is refused. List that origin in `allowed_origins`
+  (`"https://app.example.com"`: scheme, host and port must match), rather than
+  turning the whole check off with `csrf: false`.
+- Behind a reverse proxy, the scheme and host are taken from actix's connection
+  info, which honours `Forwarded` and `X-Forwarded-*` headers. Make sure your
+  proxy sets them: a TLS proxy that does not send `X-Forwarded-Proto: https`
+  makes same-origin requests from older browsers (no `Sec-Fetch-Site`) look
+  cross-origin. A visitor's browser cannot forge these headers in a cross-site
+  form post, so trusting them does not open a CSRF hole.
 
 ## Response headers
 
@@ -182,6 +192,7 @@ App::new()
 | --- | --- | --- |
 | `csp` | `String` | The policy. `{nonce}` is replaced per request. |
 | `csrf` | `bool` | The cross-origin request check. |
+| `allowed_origins` | `Vec<String>` | Origins whose cross-origin requests are accepted, as `"https://host:port"`. Empty by default. |
 | `markdown` | `bool` | Serve the [Markdown rendering](Markdown) to clients that ask for `text/markdown`. On by default. |
 | `headers` | `Vec<(HeaderName, HeaderValue)>` | The other headers. Add, change or remove entries. |
 

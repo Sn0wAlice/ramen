@@ -68,6 +68,8 @@ extern crate self as ramen;
 pub mod actix;
 #[doc(hidden)]
 pub mod md;
+#[cfg(test)]
+mod props;
 mod shared;
 
 pub use shared::escape;

@@ -40,3 +40,9 @@ serde = { version = "1", features = ["derive"] }
 name = "demo"
 path = "examples/demo/main.rs"
 required-features = ["actix"]
+
+# Timings: `cargo bench`. Allocation budgets run with the tests (tests/alloc.rs).
+[[bench]]
+name = "render"
+harness = false
+required-features = ["actix"]

@@ -63,7 +63,8 @@ use actix_web::web::Data;
 use ramen::actix::Security;
 
 let security = Security {
-    csrf: false,
+    // A separate front end may post here; every other origin is still refused.
+    allowed_origins: vec!["https://app.example.com".into()],
     ..Security::default()
 };
 
