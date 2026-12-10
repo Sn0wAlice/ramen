@@ -82,6 +82,7 @@ error: inline event handlers are blocked by the CSP: use a <script> and addEvent
 | `<script>`, `<style>` | Adds the per-request nonce, matched by the CSP header | Injected scripts running |
 | `onclick=`, a hand-written `nonce` | Compile error | Inline handlers, guessable nonces |
 | `srcdoc={…}`, `style={…}`, a dynamic `<meta>` refresh, SVG animation values | Compile error | The places where escaping is not enough |
+| `el.innerHTML = text` in your JavaScript | The browser throws (Trusted Types in the default CSP) | DOM XSS |
 | A cross-site `POST` | `403`, from `Sec-Fetch-Site` and `Origin`, no tokens | CSRF |
 | Any response | CSP, `nosniff`, `Referrer-Policy`, `COOP`, HSTS | Sniffing, clickjacking, downgrade |
 
@@ -193,7 +194,7 @@ error rather than a runtime surprise. → [Architecture](docs/Architecture.md)
 
 Version 0.1: tested, not published, **not audited yet**. The
 [roadmap](docs/Roadmap.md) lists what is planned: `if` / `for` in templates,
-streaming rendering, Trusted Types, a remote component registry, an axum
+streaming rendering, a remote component registry, an axum
 layer.
 
 Found a way around one of the protections? Please report it privately, as

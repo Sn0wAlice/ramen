@@ -34,9 +34,8 @@ The [MCP server](MCP) and the [Markdown rendering](Markdown) exist. Planned:
 
 ## Security
 
-- Trusted Types and `require-trusted-types-for` in the default policy.
-- Subresource Integrity for scripts and styles served by the application.
-- CSP report collection.
+- A built-in collector for CSP violation reports (today: `report_to` points to
+  one you choose).
 
 ## More components
 

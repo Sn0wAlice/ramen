@@ -34,19 +34,25 @@ pub struct Security {
     pub headers: Vec<(HeaderName, HeaderValue)>,
     /// Answer `Accept: text/markdown` with the Markdown rendering of the page.
     pub markdown: bool,
+    /// Where browsers send a report when the policy blocks something, such as
+    /// `"https://reports.example.com/csp"`. Adds `report-to` and `report-uri` to the
+    /// policy and the `Reporting-Endpoints` header. `None` by default.
+    pub report_to: Option<String>,
 }
 
 impl Default for Security {
     fn default() -> Self {
         let h = |n, v| (HeaderName::from_static(n), HeaderValue::from_static(v));
         Self {
-            csp: "default-src 'self'; script-src 'self' 'nonce-{nonce}'; \
+            csp: "default-src 'self'; script-src 'self' 'nonce-{nonce}' 'strict-dynamic'; \
                   style-src 'self' 'nonce-{nonce}'; object-src 'none'; base-uri 'self'; \
-                  form-action 'self'; frame-ancestors 'none'"
+                  form-action 'self'; frame-ancestors 'none'; \
+                  require-trusted-types-for 'script'"
                 .into(),
             csrf: true,
             allowed_origins: Vec::new(),
             markdown: true,
+            report_to: None,
             headers: vec![
                 h("x-content-type-options", "nosniff"),
                 h("referrer-policy", "strict-origin-when-cross-origin"),
@@ -108,11 +114,31 @@ pub async fn security(
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(ErrorInternalServerError)?;
     let nonce = format!("{:032x}", u128::from_ne_bytes(bytes));
+    let mut policy = cfg.csp.replace("{nonce}", &nonce);
+    // report-to for browsers that know the Reporting API, report-uri for the others
+    // (Firefox); a browser that knows both uses report-to.
+    let endpoint = match &cfg.report_to {
+        Some(url) => {
+            policy.push_str("; report-to csp; report-uri ");
+            policy.push_str(url);
+            Some(
+                HeaderValue::from_str(&format!("csp=\"{url}\""))
+                    .map_err(ErrorInternalServerError)?,
+            )
+        }
+        None => None,
+    };
     // The policy string becomes the header's bytes as is, without a second copy.
-    let csp = HeaderValue::from_maybe_shared(Bytes::from(cfg.csp.replace("{nonce}", &nonce)))
-        .map_err(ErrorInternalServerError)?;
+    let csp =
+        HeaderValue::from_maybe_shared(Bytes::from(policy)).map_err(ErrorInternalServerError)?;
     let secure = |headers: &mut HeaderMap| {
         headers.insert(header::CONTENT_SECURITY_POLICY, csp.clone());
+        if let Some(endpoint) = &endpoint {
+            headers.insert(
+                HeaderName::from_static("reporting-endpoints"),
+                endpoint.clone(),
+            );
+        }
         for (name, value) in &cfg.headers {
             headers.insert(name.clone(), value.clone());
         }
@@ -246,6 +272,12 @@ mod tests {
         let csp = csp.and_then(|v| v.to_str().ok()).unwrap_or_default();
         assert!(csp.contains("frame-ancestors 'none'"), "{csp:?}");
         assert!(csp.contains("'nonce-"), "{csp:?}");
+        assert!(csp.contains("'strict-dynamic'"), "{csp:?}");
+        assert!(
+            csp.contains("require-trusted-types-for 'script'"),
+            "{csp:?}"
+        );
+        assert!(!csp.contains("report-"), "no reports unless asked: {csp:?}");
         assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
     }
 
@@ -515,6 +547,36 @@ mod tests {
             .nth(1)
             .unwrap();
         assert_eq!(csp.matches(&format!("'nonce-{nonce}'")).count(), 2, "{csp}");
+    }
+
+    #[actix_web::test]
+    async fn violation_reports_go_to_the_configured_endpoint() {
+        let url = "https://reports.example.com/csp";
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(Security {
+                    report_to: Some(url.into()),
+                    ..Default::default()
+                }))
+                .wrap(from_fn(security))
+                .route("/", web::get().to(page)),
+        )
+        .await;
+        // The page and an error page alike.
+        for uri in ["/", "/missing"] {
+            let res =
+                test::call_service(&app, test::TestRequest::get().uri(uri).to_request()).await;
+            let headers = res.headers();
+            let csp = headers.get(header::CONTENT_SECURITY_POLICY).unwrap();
+            let csp = csp.to_str().unwrap();
+            assert!(
+                csp.ends_with(&format!("; report-to csp; report-uri {url}")),
+                "{uri}: {csp}"
+            );
+            assert!(csp.contains("'strict-dynamic'"), "{csp}");
+            let endpoints = headers.get("reporting-endpoints").unwrap();
+            assert_eq!(endpoints, &format!("csp=\"{url}\""), "{uri}");
+        }
     }
 
     #[actix_web::test]
