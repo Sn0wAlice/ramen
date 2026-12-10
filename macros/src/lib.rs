@@ -16,8 +16,9 @@ const VOID: [&str; 14] = [
     "track", "wbr",
 ];
 /// Attributes whose dynamic values go through the URL scheme allowlist.
-const URL_ATTRS: [&str; 8] = [
+const URL_ATTRS: [&str; 9] = [
     "href",
+    "xlink:href",
     "src",
     "action",
     "formaction",
@@ -26,6 +27,29 @@ const URL_ATTRS: [&str; 8] = [
     "data",
     "ping",
 ];
+
+/// Why a dynamic value is refused for this attribute, when escaping cannot make it safe.
+fn dynamic_refusal(element: &str, attr: &str, http_equiv: bool) -> Option<&'static str> {
+    match (element, attr) {
+        (_, "srcdoc") => Some(
+            "a dynamic srcdoc is parsed as a whole HTML document after its entities are decoded, \
+             so escaping does not protect it: use src with a URL",
+        ),
+        (_, "style") => Some(
+            "a dynamic style attribute is CSS, which ramen cannot escape (and the default CSP \
+             blocks it): use a class",
+        ),
+        (_, "http-equiv") => Some("http-equiv must be a literal"),
+        ("meta", "content") if http_equiv => Some(
+            "the content of a <meta http-equiv> must be a literal: a refresh URL there would \
+             skip the URL allowlist",
+        ),
+        ("set" | "animate", "to" | "from" | "values" | "by") => Some(
+            "SVG animation values can rewrite an href to javascript:, so they must be literals",
+        ),
+        _ => None,
+    }
+}
 
 /// Markers in static Markdown text, resolved by `ramen::md` at render time:
 /// a block boundary (blank line) and a hard line break.
@@ -426,6 +450,9 @@ impl Out<'_> {
 
         self.lit.push('<');
         self.lit.push_str(&name);
+        let http_equiv = el.attributes().iter().any(|a| {
+            matches!(a, NodeAttribute::Attribute(a) if a.key.to_string().eq_ignore_ascii_case("http-equiv"))
+        });
         for attr in el.attributes() {
             let NodeAttribute::Attribute(attr) = attr else {
                 self.errors.push(syn::Error::new(
@@ -487,6 +514,9 @@ impl Out<'_> {
                 }
                 self.lit.push('"');
             } else if let Some(value) = attr.value() {
+                if let Some(reason) = dynamic_refusal(&name, &lower, http_equiv) {
+                    self.errors.push(syn::Error::new(attr.key.span(), reason));
+                }
                 let is_url = URL_ATTRS.contains(&lower.as_str());
                 self.dynamic(
                     quote!(#[allow(unused_braces)] ::ramen::md::attr(#value, #key, #is_url, #part, __ramen_buf, __ramen_ctx);),

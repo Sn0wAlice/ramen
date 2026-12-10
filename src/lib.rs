@@ -24,6 +24,43 @@
 //! ```compile_fail
 //! ramen::html! { <script nonce="abc">"x"</script> };
 //! ```
+//!
+//! Nor dynamic values where escaping does not protect: `srcdoc` (decoded, then
+//! parsed as a document), `style` (CSS), a `<meta http-equiv>` refresh, and SVG
+//! animation values that can rewrite an `href`:
+//!
+//! ```compile_fail
+//! let page = "<script>alert(1)</script>";
+//! ramen::html! { <iframe srcdoc={page}></iframe> };
+//! ```
+//!
+//! ```compile_fail
+//! let css = "background:url(x)";
+//! ramen::html! { <p style={css}></p> };
+//! ```
+//!
+//! ```compile_fail
+//! let to = "0;url=javascript:alert(1)";
+//! ramen::html! { <meta http-equiv="refresh" content={to} /> };
+//! ```
+//!
+//! ```compile_fail
+//! let v = "refresh";
+//! ramen::html! { <meta http-equiv={v} content="0" /> };
+//! ```
+//!
+//! ```compile_fail
+//! let js = "javascript:alert(1)";
+//! ramen::html! { <svg><a><set attributeName="href" to={js} /></a></svg> };
+//! ```
+//!
+//! A dynamic `content` on any other `<meta>` stays allowed:
+//!
+//! ```
+//! let d = "A <guestbook>";
+//! let out = ramen::html! { <meta name="description" content={d} /> }.render(&ramen::Ctx::default());
+//! assert_eq!(out, r#"<meta name="description" content="A &lt;guestbook&gt;">"#);
+//! ```
 
 extern crate self as ramen;
 
@@ -245,6 +282,9 @@ mod tests {
         ] {
             let out = html! { <a href={bad}>"x"</a> }.render(&ctx());
             assert_eq!(out, r##"<a href="#">x</a>"##, "{bad}");
+            // SVG links still honour the old namespaced form.
+            let out = html! { <svg><a xlink:href={bad}>"x"</a></svg> }.render(&ctx());
+            assert!(out.contains(r##"xlink:href="#""##), "{bad} -> {out}");
         }
         for ok in [
             "/a?b=1:2",

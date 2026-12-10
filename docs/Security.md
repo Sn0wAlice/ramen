@@ -44,7 +44,7 @@ allowlist.
 
 | | |
 | --- | --- |
-| Attributes | `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, `ping` |
+| Attributes | `href`, `xlink:href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, `ping` |
 | Allowed | Relative URLs (`/path`, `?q=1`, `#top`, `page.html`), and the schemes `http`, `https`, `mailto`, `tel` |
 | Refused | Everything else: `javascript:`, `data:`, `vbscript:`, `file:`, ... |
 
@@ -89,6 +89,13 @@ error:
 | `onclick="..."`, `onerror=...`, any `on*` attribute | Inline handlers are blocked by the CSP, and are the classic injection target. Use `addEventListener` in a script. |
 | A `nonce` attribute written by hand | A fixed nonce is a guessable nonce. |
 | A `<script>` or `<style>` body containing its own closing tag | It would end the element early and let the rest be parsed as HTML. |
+| `srcdoc={value}` | The browser decodes the entities, then parses the value as a whole HTML document: escaping does not protect it. Use `src`. |
+| `style={value}` | CSS has no escaping in ramen, and the default CSP blocks inline styles anyway. Use a class. |
+| `http-equiv={value}`, or `content={value}` on a `<meta http-equiv>` | A `refresh` would redirect to a URL that skips the allowlist. `content={value}` on other `<meta>` tags (a description) is fine. |
+| `to`, `from`, `values`, `by` with a value on SVG `<set>` / `<animate>` | An animation can rewrite a link's `href` to `javascript:`. |
+
+These refusals only concern `{values}`: the same attributes written as literals
+are yours, and trusted.
 
 `<script>` and `<style>` bodies are static strings. They cannot contain
 `{values}`: mixing data into code is how script injection happens. Pass data
