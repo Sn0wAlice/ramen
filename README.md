@@ -91,11 +91,11 @@ in [Security](docs/Security.md). Read that last part before relying on it.
 
 ## Quick start
 
-ramen is not on crates.io yet. Depend on it from git:
+ramen is on [crates.io](https://crates.io/crates/ramen):
 
 ```toml
 [dependencies]
-ramen = { git = "https://github.com/Sn0wAlice/ramen" }
+ramen = "0.2"
 actix-web = "4"
 ```
 
@@ -192,7 +192,7 @@ error rather than a runtime surprise. → [Architecture](docs/Architecture.md)
 
 ## Status
 
-Version 0.2: tested, not published, **not audited yet**. The
+Version 0.2: tested, on [crates.io](https://crates.io/crates/ramen), **not audited yet**. The
 [roadmap](docs/Roadmap.md) lists what is planned: `if` / `for` in templates,
 streaming rendering, a remote component registry, an axum
 layer.

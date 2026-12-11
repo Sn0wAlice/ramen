@@ -21,7 +21,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["html", "template", "actix", "components", "security"]
 categories = ["template-engine", "web-programming"]
-exclude = ["/.github", "/docs"]
+exclude = ["/.github", "/docs", "/assets/banner.*"]
 
 [features]
 default = ["actix", "ui"]

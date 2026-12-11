@@ -18,11 +18,11 @@ The source is `examples/demo/main.rs` and three HTML files in
 
 ## Use it in a project
 
-ramen is not published on crates.io yet. Depend on it by path or git:
+ramen is on [crates.io](https://crates.io/crates/ramen):
 
 ```toml
 [dependencies]
-ramen = { path = "../ramen" }
+ramen = "0.2"
 actix-web = "4"
 ```
 
